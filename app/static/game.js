@@ -33,6 +33,145 @@ let currentUser = null;
 const DEFAULT_CONFIG = { difficulty: 'normal', monster_hp: 1, monster_damage: 1, gold_reward: 1, xp_reward: 1, tower_cost: 50, boss_every: 5 };
 let gameConfig = { ...DEFAULT_CONFIG };
 
+/* ---- Catalog mở rộng (fallback khi chưa tải /api/maps; server là nguồn chính) ---- */
+const FALLBACK_DIFFICULTIES = [
+  { id: 'easy', name: 'Dễ', monster_hp: 0.75, monster_damage: 0.7, reward_multiplier: 0.8 },
+  { id: 'normal', name: 'Thường', monster_hp: 1, monster_damage: 1, reward_multiplier: 1 },
+  { id: 'hard', name: 'Khó', monster_hp: 1.45, monster_damage: 1.35, reward_multiplier: 1.5 },
+  { id: 'nightmare', name: 'Ác mộng', monster_hp: 2.1, monster_damage: 1.8, reward_multiplier: 2.2 },
+  { id: 'hell', name: 'Địa ngục', monster_hp: 3, monster_damage: 2.4, reward_multiplier: 3.2 },
+];
+const FALLBACK_MAPS = [
+  { id: 'royal_meadow', name: 'Đồng Cỏ Hoàng Gia', boss_name: 'Chúa Tể Goblin', recommended_level: 1, unlock_level: 1, unlock_best_wave: 0, unlocked: true,
+    theme: { bg: '#38592a', bg2: '#27431f', accent: '#8fce6a', path: 'rgba(190,160,105,.20)', decor: '#2e5a26', monster_tint: null },
+    monsters: { goblin: 'Goblin đồng cỏ', orc: 'Orc lực lưỡng', spitter: 'Pháp sư độc' },
+    zones: ['Bãi cỏ phía tây', 'Rừng thưa giữa đồng', 'Đồi vua Goblin'] },
+  { id: 'poison_forest', name: 'Rừng Độc', boss_name: 'Nữ Hoàng Nhện Độc', recommended_level: 3, unlock_level: 2, unlock_best_wave: 5, unlocked: false,
+    theme: { bg: '#1f4034', bg2: '#122a22', accent: '#58b368', path: 'rgba(120,160,110,.16)', decor: '#173327', monster_tint: '#58b368' },
+    monsters: { goblin: 'Goblin đầm lầy', orc: 'Orc rêu độc', spitter: 'Mụ phù thủy độc' },
+    zones: ['Lối mòn sương độc', 'Đầm lầy tử khí', 'Hang nhện chúa'] },
+  { id: 'golden_desert', name: 'Sa Mạc Cát Vàng', boss_name: 'Vua Bọ Cạp Cát Vàng', recommended_level: 5, unlock_level: 4, unlock_best_wave: 8, unlocked: false,
+    theme: { bg: '#8a6a35', bg2: '#5f4722', accent: '#e8b93e', path: 'rgba(240,210,140,.22)', decor: '#6e5527', monster_tint: '#d9a441' },
+    monsters: { goblin: 'Cướp cát', orc: 'Orc sa mạc', spitter: 'Thầy cúng cát' },
+    zones: ['Cồn cát đầu tiên', 'Ốc đảo ma', 'Kim tự tháp đổ nát'] },
+  { id: 'eternal_frost', name: 'Băng Giá Vĩnh Cửu', boss_name: 'Cự Nhân Băng Vĩnh Cửu', recommended_level: 7, unlock_level: 6, unlock_best_wave: 10, unlocked: false,
+    theme: { bg: '#33566b', bg2: '#1e3647', accent: '#4fc3e8', path: 'rgba(190,225,245,.20)', decor: '#27495e', monster_tint: '#7fc7e8' },
+    monsters: { goblin: 'Goblin tuyết', orc: 'Orc băng giá', spitter: 'Pháp sư băng' },
+    zones: ['Cánh đồng tuyết', 'Hồ băng nứt', 'Ngai băng của cự nhân'] },
+  { id: 'hell_volcano', name: 'Núi Lửa Địa Ngục', boss_name: 'Rồng Lửa Địa Ngục', recommended_level: 10, unlock_level: 8, unlock_best_wave: 12, unlocked: false,
+    theme: { bg: '#4a2320', bg2: '#2b1210', accent: '#e8762d', path: 'rgba(232,118,45,.18)', decor: '#381a16', monster_tint: '#e8762d' },
+    monsters: { goblin: 'Quỷ lửa nhỏ', orc: 'Orc dung nham', spitter: 'Pháp sư lửa' },
+    zones: ['Sườn núi tro tàn', 'Sông dung nham', 'Miệng núi lửa'] },
+];
+let mapsCatalog = FALLBACK_MAPS;
+let difficultiesCatalog = FALLBACK_DIFFICULTIES;
+const WEAPON_INFO = {
+  sword: { name: 'Kiếm', desc: 'chém vòng cung cận chiến, trúng nhiều quái, +máu' },
+  bow: { name: 'Cung', desc: 'bắn xa, tốc độ nhanh, chí mạng cao' },
+  staff: { name: 'Gậy phép', desc: 'cầu phép chậm, sát thương lớn, nổ lan' },
+};
+const SKIN_VISUALS = {
+  skin_default: { body: '#3b78d6', cape: '#2c5aa0', accent: '#e8b93e', ornament: 'plume', effect: null },
+  skin_royal: { body: '#7c3aed', cape: '#5b21b6', accent: '#ffd94d', ornament: 'crown', effect: 'effect_rainbow' },
+  skin_shadow: { body: '#3b3f4a', cape: '#171a21', accent: '#a78bfa', ornament: 'horns', effect: 'effect_void' },
+  skin_frost: { body: '#4fc3e8', cape: '#2b7ea8', accent: '#dff6ff', ornament: 'halo', effect: 'effect_ice' },
+  skin_ember: { body: '#e8762d', cape: '#9a3b12', accent: '#ffd94d', ornament: 'wings', effect: 'effect_fire' },
+  skin_sakura: { body: '#ec7fb0', cape: '#c24d84', accent: '#ffe3f0', ornament: 'halo', effect: 'effect_rainbow' },
+  skin_void: { body: '#5b21b6', cape: '#1e1033', accent: '#c084fc', ornament: 'aura', effect: 'effect_void' },
+  skin_dragon: { body: '#b91c1c', cape: '#450a0a', accent: '#fbbf24', ornament: 'dragon', effect: 'effect_fire' },
+};
+const EFFECT_VISUALS = {
+  effect_fire: { name: 'Lửa', color: '#e8762d', trail: '#fbbf24', shape: 'flame' },
+  effect_ice: { name: 'Băng', color: '#4fc3e8', trail: '#dff6ff', shape: 'shard' },
+  effect_lightning: { name: 'Sét', color: '#facc15', trail: '#a5d8ff', shape: 'bolt' },
+  effect_poison: { name: 'Độc', color: '#58b368', trail: '#7ee08a', shape: 'bubble' },
+  effect_void: { name: 'Hư không', color: '#a855f7', trail: '#e9d5ff', shape: 'orb' },
+  effect_rainbow: { name: 'Cầu vồng', color: '#ec4899', trail: '#facc15', shape: 'rainbow' },
+};
+const RARITY_LABELS = { common: 'Thường', rare: 'Hiếm', epic: 'Sử thi', legendary: 'Huyền thoại' };
+
+/* Lựa chọn trước ván, nhớ trong localStorage */
+const selection = (() => {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('ks_selection') || '{}'); } catch (e) { saved = {}; }
+  return {
+    mode: saved.mode === 'hunt' ? 'hunt' : 'defense',
+    mapId: saved.mapId || 'royal_meadow',
+    difficulty: saved.difficulty || 'normal',
+    guestWeapon: ['sword', 'bow', 'staff'].includes(saved.guestWeapon) ? saved.guestWeapon : 'bow',
+  };
+})();
+function saveSelection() { localStorage.setItem('ks_selection', JSON.stringify(selection)); }
+function selectedMap() { return mapsCatalog.find((m) => m.id === selection.mapId) || mapsCatalog[0]; }
+function selectedDifficulty() {
+  return difficultiesCatalog.find((d) => d.id === selection.difficulty) || difficultiesCatalog[1];
+}
+function currentWeaponType() {
+  if (!currentUser) return selection.guestWeapon;
+  const save = (currentUser.profile && currentUser.profile.save_data) || {};
+  return save.weapon_type || 'bow';
+}
+async function loadMaps() {
+  try {
+    const data = await api('/api/maps');
+    if (data && Array.isArray(data.maps) && data.maps.length) mapsCatalog = data.maps;
+    if (data && Array.isArray(data.difficulties) && data.difficulties.length) difficultiesCatalog = data.difficulties;
+  } catch (e) { /* giữ fallback, khách vẫn chơi được */ }
+  if (!mapsCatalog.some((m) => m.id === selection.mapId)) selection.mapId = mapsCatalog[0].id;
+  renderSelection();
+}
+function renderSelection() {
+  const modeTabs = $('modeTabs');
+  if (!modeTabs) return;
+  modeTabs.querySelectorAll('[data-mode]').forEach((b) =>
+    b.classList.toggle('active', b.dataset.mode === selection.mode));
+  $('difficultyTabs').innerHTML = difficultiesCatalog.map((d) =>
+    '<button class="seg-btn' + (d.id === selection.difficulty ? ' active' : '') + '" data-difficulty="' +
+    esc(d.id) + '" title="Thưởng x' + d.reward_multiplier + '">' + esc(d.name) + ' x' + d.reward_multiplier + '</button>').join('');
+  $('difficultyTabs').querySelectorAll('[data-difficulty]').forEach((b) => {
+    b.onclick = () => { selection.difficulty = b.dataset.difficulty; saveSelection(); renderSelection(); };
+  });
+  $('guestWeaponGroup').classList.toggle('hidden', !!currentUser);
+  $('guestWeaponTabs').querySelectorAll('[data-weapon]').forEach((b) =>
+    b.classList.toggle('active', b.dataset.weapon === selection.guestWeapon));
+  const wt = currentWeaponType();
+  $('weaponInfo').textContent = WEAPON_INFO[wt].name + ' — ' + WEAPON_INFO[wt].desc;
+  $('mapCards').innerHTML = mapsCatalog.map((m) => {
+    const locked = currentUser && !m.unlocked;
+    const progress = m.progress || {};
+    const theme = m.theme || {};
+    return '<button class="map-card' + (m.id === selection.mapId ? ' selected' : '') + '" data-map="' + esc(m.id) + '"' +
+      (locked ? ' disabled' : '') + ' style="background:linear-gradient(160deg,' + esc(theme.bg || '#38592a') + ',' +
+      esc(theme.bg2 || '#27431f') + ')">' +
+      '<span class="map-name">' + esc(m.name) + '</span>' +
+      '<span class="map-boss">Boss: ' + esc(m.boss_name) + '</span>' +
+      (locked
+        ? '<span class="map-lock">Khóa — cần cấp ' + m.unlock_level + ' hoặc wave kỷ lục ' + m.unlock_best_wave + '</span>'
+        : '<span class="map-meta">Khuyến nghị cấp ' + m.recommended_level +
+          (progress.cleared ? ' · Đã phá đảo ✓' : '') +
+          (progress.hunt_best_zone ? ' · Săn boss: khu ' + progress.hunt_best_zone + '/3' : '') +
+          (progress.defense_best_wave ? ' · Thủ thành: wave ' + progress.defense_best_wave : '') + '</span>') +
+      '</button>';
+  }).join('');
+  $('mapCards').querySelectorAll('[data-map]').forEach((b) => {
+    b.onclick = () => { selection.mapId = b.dataset.map; saveSelection(); renderSelection(); };
+  });
+  const map = selectedMap(), diff = selectedDifficulty();
+  $('selectionNote').textContent = currentUser
+    ? (selection.mode === 'hunt'
+        ? 'Săn Boss tại ' + map.name + ' (' + diff.name + '): qua 3 khu vực — ' + (map.zones || []).join(' → ') +
+          '. Hạ boss từng khu để nhặt đồ rơi và mở cổng; boss cuối là ' + map.boss_name + '.'
+        : 'Thủ thành tại ' + map.name + ' (' + diff.name + ', thưởng x' + diff.reward_multiplier +
+          '): bảo vệ lâu đài qua 10 wave, boss ' + map.boss_name + ' xuất hiện định kỳ.')
+    : 'Khách chơi thử được mọi bản đồ và chọn vũ khí cơ bản, nhưng điểm/đồ rơi không được lưu. Đăng nhập để lưu tiến trình, mở khóa map theo cấp và trang bị đồ thật.';
+  $('startTitle').textContent = selection.mode === 'hunt'
+    ? 'Săn boss tại ' + map.name + '?' : 'Sẵn sàng bảo vệ vương quốc?';
+  $('startDesc').textContent = selection.mode === 'hunt'
+    ? 'Tiến qua 3 khu vực của ' + map.name + ': diệt quái để gọi boss khu vực, hạ boss nhặt đồ rơi, qua cổng tới khu tiếp theo và tiêu diệt ' + map.boss_name + ' ở khu cuối.'
+    : 'Điều khiển hiệp sĩ quanh lâu đài tại ' + map.name + ', vũ khí tự tấn công quái gần nhất. Nhặt XP lên cấp chọn kỹ năng, dùng vàng xây tháp, sống sót tới wave 10.';
+  if (typeof G !== 'undefined' && G.state === 'menu' && typeof resetRun === 'function') resetRun();
+}
+
 function apiErrorMessage(data, status) {
   const d = data && data.detail;
   if (typeof d === 'string' && d) return d;
@@ -73,13 +212,12 @@ async function loadConfig() {
     if (data && data.config) gameConfig = { ...DEFAULT_CONFIG, ...data.config };
   } catch (e) { /* giữ mặc định, game vẫn chơi được */ }
   $('bossEveryHint').textContent = gameConfig.boss_every || 5;
-  $('startMeta').textContent = 'Độ khó: ' + difficultyLabel(gameConfig.difficulty) +
-    ' · Giá tháp: ' + fmtNum(gameConfig.tower_cost) + ' vàng · Boss mỗi ' + (gameConfig.boss_every || 5) +
-    ' wave. Đăng nhập để lưu điểm và nhận thưởng.';
+  $('startMeta').textContent = 'Giá tháp: ' + fmtNum(gameConfig.tower_cost) + ' vàng · Boss thủ thành mỗi ' +
+    (gameConfig.boss_every || 5) + ' wave. Chọn chế độ/bản đồ/độ khó ở khung phía trên. Đăng nhập để lưu điểm, đồ rơi và nhận thưởng.';
   return gameConfig;
 }
 function difficultyLabel(d) {
-  return { easy: 'dễ', normal: 'thường', hard: 'khó', nightmare: 'ác mộng' }[String(d || 'normal').toLowerCase()] || String(d);
+  return { easy: 'dễ', normal: 'thường', hard: 'khó', nightmare: 'ác mộng', hell: 'địa ngục' }[String(d || 'normal').toLowerCase()] || String(d);
 }
 async function loadAnnouncements() {
   try {
@@ -123,12 +261,14 @@ function renderAuthArea() {
     $('btnOpenLogin').onclick = () => openAuth('login');
     $('btnOpenRegister').onclick = () => openAuth('register');
     $('accountSummary').textContent = 'Bạn đang chơi với tư cách khách — điểm sẽ không được lưu.';
+    renderSelection();
     return;
   }
   const p = currentUser.profile || {};
   area.innerHTML =
     '<span class="user-chip"><span class="avatar-dot" style="background:' + esc(currentUser.avatar_color || '#e8b93e') + '">' +
     avatarInitial(currentUser) + '</span><span>' + esc(currentUser.display_name || currentUser.username) + '</span>' +
+    '<span class="gem-text" title="Kim cương">◆ ' + fmtNum(p.gems || 0) + '</span>' +
     (currentUser.role === 'admin' ? '<span class="role-badge">Admin</span>' : '') +
     (currentUser.is_demo ? '<span class="role-badge demo">Demo</span>' : '') + '</span>' +
     '<button class="btn btn-ghost btn-sm" id="btnLogout">Đăng xuất</button>';
@@ -137,9 +277,11 @@ function renderAuthArea() {
     renderAuthArea(); toast('Đã đăng xuất.'); switchView('play');
   };
   $('accountSummary').innerHTML =
-    'Cấp tài khoản <strong>' + fmtNum(p.level || 1) + '</strong> · Vàng ngân hàng <span class="gold-text">' +
-    fmtNum(p.bank_gold || 0) + '</span> · Kỷ lục <strong>' + fmtNum(p.best_score || 0) + '</strong> điểm (wave ' +
+    'Cấp tài khoản <strong>' + fmtNum(p.level || 1) + '</strong> · Vàng <span class="gold-text">' +
+    fmtNum(p.bank_gold || 0) + '</span> · Kim cương <span class="gem-text">◆ ' + fmtNum(p.gems || 0) +
+    '</span> · Kỷ lục <strong>' + fmtNum(p.best_score || 0) + '</strong> điểm (wave ' +
     fmtNum(p.best_wave || 0) + ').';
+  renderSelection();
 }
 async function refreshMe() {
   if (!token) { currentUser = null; renderAuthArea(); return null; }
@@ -199,6 +341,7 @@ function switchView(view) {
   if (view === 'profile') loadProfileView();
   else if (view === 'leaderboard') loadLeaderboard();
   else if (view === 'shop') loadShopView();
+  else if (view === 'wallet') loadWalletView();
   else if (view === 'quests') loadQuestsView();
   else if (view === 'admin') loadAdminView();
 }
@@ -240,7 +383,8 @@ async function loadProfileView() {
     (u.is_banned ? ' · <span class="badge bad">Đã khóa</span>' : '') + '</p></div></div>' +
     '<div class="stat-grid">' +
     stat(fmtNum(p.level || 1), 'Cấp tài khoản') + stat(fmtNum(p.xp || 0), 'XP tài khoản') +
-    stat(fmtNum(p.bank_gold || 0), 'Vàng ngân hàng') + stat(fmtNum(p.best_score || 0), 'Điểm kỷ lục') +
+    stat(fmtNum(p.bank_gold || 0), 'Vàng ngân hàng') + stat('◆ ' + fmtNum(p.gems || 0), 'Kim cương') +
+    stat(fmtNum(p.best_score || 0), 'Điểm kỷ lục') +
     stat(fmtNum(p.best_wave || 0), 'Wave kỷ lục') + stat(fmtNum(p.total_runs || 0), 'Tổng ván') +
     stat(fmtNum(p.total_kills || 0), 'Tổng quái hạ') + stat(fmtNum(p.wins || 0), 'Số lần thắng') +
     stat(fmtTime(p.total_play_seconds || 0), 'Thời gian chơi') +
@@ -260,6 +404,15 @@ async function loadProfileView() {
     '</strong> · Nhanh nhẹn (swiftness): cấp <strong>' + fmtNum(upgrades.swiftness || 0) + '</strong></p>' +
     '<p class="small muted">Skin đang dùng: <strong>' + esc(save.selected_skin || 'mặc định') + '</strong> · Đã sở hữu: ' +
     esc((save.owned_skins || []).join(', ') || 'chưa có') + '. Mua thêm ở tab Cửa hàng, áp dụng từ ván sau.</p>' +
+    '<p class="small">Vũ khí đang dùng: <strong>' + esc(WEAPON_INFO[save.weapon_type || 'bow'].name) + '</strong> (' +
+    esc(WEAPON_INFO[save.weapon_type || 'bow'].desc) + ')' +
+    (save.selected_effect ? ' · Hiệu ứng bắn: <strong>' + esc((EFFECT_VISUALS[save.selected_effect] || {}).name || save.selected_effect) + '</strong>' : ' · Hiệu ứng bắn: theo skin') +
+    '<br>Trang bị: ' + esc(Object.entries(save.equipment || {}).map(([slot, id]) => slot + ': ' + (id || 'trống')).join(' · ')) +
+    '<br>Túi đồ: ' + esc(Object.entries(save.inventory || {}).map(([id, n]) => id + ' x' + n).join(', ') || 'trống') + '</p>' +
+    '<p class="small muted">Tiến trình bản đồ: ' +
+    esc(Object.entries(save.map_progress || {}).map(([id, pr]) =>
+      id + (pr.cleared ? ' ✓phá đảo' : '') + ' (săn boss khu ' + (pr.hunt_best_zone || 0) + '/3, thủ thành wave ' +
+      (pr.defense_best_wave || 0) + ')').join(' · ') || 'chưa có') + '</p>' +
     '<h3 style="margin-top:1rem">Thành tựu</h3>' +
     (achievements.length
       ? '<div class="ach-list">' + achievements.map((a) => '<span class="ach-item">' + esc(achievementLabel(a)) + '</span>').join('') + '</div>'
@@ -341,62 +494,278 @@ function skinColor(skinId) {
   let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360;
   return id ? 'hsl(' + h + ',65%,55%)' : '#3b78d6';
 }
+let shopTab = 'upgrades';
+let lastShop = null;
 async function loadShopView() {
   const box = $('shopContent');
-  if (!currentUser) { box.innerHTML = loginPromptHtml('Đăng nhập để dùng vàng ngân hàng mua nâng cấp vĩnh viễn và skin.'); return; }
+  if (!currentUser) { box.innerHTML = loginPromptHtml('Đăng nhập để dùng vàng/kim cương mua nâng cấp, skin, hiệu ứng bắn và trang bị.'); return; }
   box.innerHTML = '<p class="muted">Đang tải cửa hàng…</p>';
   try {
-    const shop = await api('/api/shop');
-    renderShop(shop);
+    lastShop = await api('/api/shop');
+    renderShop(lastShop);
   } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
 }
+function priceLabel(item, price) {
+  return item.currency === 'gems'
+    ? '<span class="gem-text">◆ ' + fmtNum(price) + ' kim cương</span>'
+    : '<span class="gold-text">' + fmtNum(price) + ' vàng</span>';
+}
+function statsLabel(stats) {
+  if (!stats) return '';
+  const names = { damage_pct: 'sát thương', max_hp: 'máu tối đa', crit_pct: 'chí mạng',
+    speed_pct: 'tốc chạy', gold_pct: 'vàng nhặt', aoe_pct: 'nổ lan' };
+  return Object.entries(stats).map(([k, v]) =>
+    '+' + v + (k === 'max_hp' ? ' ' : '% ') + (names[k] || k)).join(' · ');
+}
 function renderShop(shop) {
+  lastShop = shop;
   const upgrades = shop.upgrades || {};
   const ownedSkins = shop.owned_skins || [];
+  const ownedEffects = shop.owned_effects || [];
+  const inventory = shop.inventory || {};
+  const equipment = shop.equipment || {};
   const catalog = shop.catalog || [];
-  const card = (item) => {
-    const prices = item.prices || [];
-    const isSkin = item.kind === 'skin';
-    const level = isSkin ? (ownedSkins.includes(item.id) ? 1 : 0) : (upgrades[item.id] || 0);
-    const maxLevel = item.max_level || prices.length || 1;
-    const maxed = level >= maxLevel;
-    const selected = isSkin && shop.selected_skin === item.id;
-    const price = maxed ? null : prices[level];
-    let btn;
-    if (selected) btn = '<button class="btn" disabled>Đang sử dụng</button>';
-    else if (isSkin && level > 0) btn = '<button class="btn btn-primary" data-buy="' + esc(item.id) + '">Chọn skin này</button>';
-    else if (maxed) btn = '<button class="btn" disabled>Đã tối đa</button>';
-    else btn = '<button class="btn btn-primary" data-buy="' + esc(item.id) + '"' +
-      (price != null && shop.bank_gold < price ? ' disabled title="Không đủ vàng"' : '') +
-      '>Mua · ' + fmtNum(price) + ' vàng</button>';
-    const visual = isSkin
-      ? '<div class="skin-swatch" style="background:' + esc(skinColor(item.id)) + '"></div>'
-      : '<div class="pips">' + Array.from({ length: maxLevel }, (_, i) =>
-          '<span class="pip' + (i < level ? ' on' : '') + '"></span>').join('') + '</div>';
-    return '<div class="shop-card">' + visual + '<h4>' + esc(item.name) + '</h4><p>' + esc(item.description) + '</p>' +
-      '<span class="badge ' + (selected ? 'gold' : '') + '">' +
-      (isSkin ? (selected ? 'Skin đang dùng' : level ? 'Đã sở hữu' : 'Skin') : 'Cấp ' + level + '/' + maxLevel) +
-      '</span>' + btn + '</div>';
+  const byId = {};
+  catalog.forEach((i) => { byId[i.id] = i; });
+
+  const buyBtn = (item, price, label) => {
+    const afford = item.currency === 'gems' ? shop.gems >= price : shop.bank_gold >= price;
+    return '<button class="btn btn-primary" data-buy="' + esc(item.id) + '"' +
+      (afford ? '' : ' disabled title="Không đủ ' + (item.currency === 'gems' ? 'kim cương' : 'vàng') + '"') +
+      '>' + label + ' · ' + priceLabel(item, price) + '</button>';
   };
-  const upgradeItems = catalog.filter((i) => i.kind !== 'skin');
-  const skinItems = catalog.filter((i) => i.kind === 'skin');
+  const rarityBadge = (item) => item.rarity
+    ? '<span class="badge rarity-' + esc(item.rarity) + '">' + esc(RARITY_LABELS[item.rarity] || item.rarity) + '</span>' : '';
+
+  const upgradeCard = (item) => {
+    const level = upgrades[item.id] || 0;
+    const maxed = level >= item.max_level;
+    return '<div class="shop-card"><div class="pips">' +
+      Array.from({ length: item.max_level }, (_, i) => '<span class="pip' + (i < level ? ' on' : '') + '"></span>').join('') +
+      '</div><h4>' + esc(item.name) + '</h4><p>' + esc(item.description) + '</p>' +
+      '<span class="badge">Cấp ' + level + '/' + item.max_level + '</span>' +
+      (maxed ? '<button class="btn" disabled>Đã tối đa</button>' : buyBtn(item, item.prices[level], 'Nâng cấp')) + '</div>';
+  };
+  const skinCard = (item) => {
+    const owned = ownedSkins.includes(item.id);
+    const selected = shop.selected_skin === item.id;
+    const visual = item.visual || SKIN_VISUALS[item.id] || {};
+    const sig = item.signature_effect && EFFECT_VISUALS[item.signature_effect];
+    return '<div class="shop-card"><div class="skin-swatch" style="background:linear-gradient(140deg,' +
+      esc(visual.body || skinColor(item.id)) + ' 55%,' + esc(visual.cape || '#333') + ')"></div>' +
+      '<h4>' + esc(item.name) + '</h4><p>' + esc(item.description) +
+      (sig ? '<br>Hiệu ứng bắn riêng: <strong style="color:' + esc(sig.color) + '">' + esc(sig.name) + '</strong>' : '') + '</p>' +
+      '<span class="badge ' + (selected ? 'gold' : '') + '">' + (selected ? 'Đang sử dụng' : owned ? 'Đã sở hữu' : 'Skin') + '</span>' +
+      (selected ? '<button class="btn" disabled>Đang sử dụng</button>'
+        : owned ? '<button class="btn btn-primary" data-buy="' + esc(item.id) + '">Chọn skin này</button>'
+        : buyBtn(item, item.prices[0], 'Mua skin')) + '</div>';
+  };
+  const effectCard = (item) => {
+    const owned = ownedEffects.includes(item.id);
+    const selected = shop.selected_effect === item.id;
+    const visual = item.visual || EFFECT_VISUALS[item.id] || {};
+    const icons = { flame: '▲', shard: '◆', bolt: 'ϟ', bubble: '●', orb: '◉', rainbow: '≈' };
+    return '<div class="shop-card"><div class="effect-swatch" style="background:radial-gradient(circle at 35% 35%,' +
+      esc(visual.trail || '#fff') + ',' + esc(visual.color || '#888') + ')">' + (icons[visual.shape] || '✦') + '</div>' +
+      '<h4>' + esc(item.name) + '</h4><p>' + esc(item.description) + '</p>' +
+      '<span class="badge ' + (selected ? 'gold' : '') + '">' + (selected ? 'Đang dùng' : owned ? 'Đã sở hữu' : 'Hiệu ứng bắn') + '</span>' +
+      (owned
+        ? '<button class="btn ' + (selected ? '' : 'btn-primary') + '" data-buy="' + esc(item.id) + '">' +
+          (selected ? 'Tắt (dùng hiệu ứng của skin)' : 'Dùng hiệu ứng này') + '</button>'
+        : buyBtn(item, item.prices[0], 'Mua hiệu ứng')) + '</div>';
+  };
+  const gearCard = (item) => {
+    const count = inventory[item.id] || 0;
+    const equipped = item.slot && equipment[item.slot] === item.id;
+    const typeLabel = item.weapon_type ? WEAPON_INFO[item.weapon_type].name
+      : item.slot === 'armor' ? 'Giáp' : item.slot === 'charm' ? 'Bùa' : 'Tiêu hao';
+    return '<div class="shop-card rarity-border-' + esc(item.rarity || 'common') + '">' +
+      '<div class="btn-row">' + rarityBadge(item) + '<span class="badge gold">' + esc(typeLabel) + '</span>' +
+      (count ? '<span class="badge ok">Đang có x' + count + '</span>' : '') +
+      (equipped ? '<span class="badge gold">Đang trang bị</span>' : '') + '</div>' +
+      '<h4 class="rarity-' + esc(item.rarity || 'common') + '">' + esc(item.name) + '</h4>' +
+      '<p>' + esc(item.description) + '</p>' +
+      (item.stats ? '<div class="item-stats">' + esc(statsLabel(item.stats)) + '</div>' : '') +
+      (item.heal_pct ? '<div class="item-stats">Hồi ' + item.heal_pct + '% máu (phím Q trong ván)</div>' : '') +
+      buyBtn(item, item.prices[0], 'Mua') +
+      (item.kind === 'equipment' && count && !equipped
+        ? '<button class="btn" data-equip="' + esc(item.id) + '">Trang bị ngay</button>' : '') +
+      '</div>';
+  };
+
+  const tabs = [
+    ['upgrades', 'Nâng cấp'], ['skins', 'Skin'], ['effects', 'Hiệu ứng bắn'],
+    ['gear', 'Trang bị & vật phẩm'], ['inventory', 'Túi đồ'],
+  ];
+  let body = '';
+  if (shopTab === 'upgrades') {
+    body = '<div class="cards-grid">' + catalog.filter((i) => i.kind === 'upgrade').map(upgradeCard).join('') + '</div>';
+  } else if (shopTab === 'skins') {
+    body = '<p class="muted small">Mỗi skin có ngoại hình và hiệu ứng bắn riêng. Nếu bạn chọn hiệu ứng độc lập ở tab Hiệu ứng bắn, hiệu ứng đó sẽ ghi đè hiệu ứng của skin.</p>' +
+      '<div class="cards-grid">' + catalog.filter((i) => i.kind === 'skin').map(skinCard).join('') + '</div>';
+  } else if (shopTab === 'effects') {
+    body = '<p class="muted small">Hiệu ứng đang chọn áp dụng cho kiếm (vệt chém), cung (mũi tên) và gậy phép (cầu phép). Bấm lại hiệu ứng đang dùng để tắt và quay về hiệu ứng riêng của skin.</p>' +
+      '<div class="cards-grid">' + catalog.filter((i) => i.kind === 'effect').map(effectCard).join('') + '</div>';
+  } else if (shopTab === 'gear') {
+    const gear = catalog.filter((i) => i.kind === 'equipment' || i.kind === 'consumable');
+    const group = (title, items) => items.length
+      ? '<h3 style="margin:1rem 0 .6rem">' + title + '</h3><div class="cards-grid">' + items.map(gearCard).join('') + '</div>' : '';
+    body = '<p class="muted small"><strong>Kiếm</strong> chém vòng cung cận chiến trúng nhiều quái · ' +
+      '<strong>Cung</strong> bắn xa chí mạng cao · <strong>Gậy phép</strong> cầu phép nổ lan. ' +
+      'Trang bị vũ khí nào nhân vật đánh theo loại đó; chưa có vũ khí thì mặc định dùng cung. Boss săn boss cũng rơi trang bị.</p>' +
+      group('Kiếm — cận chiến', gear.filter((i) => i.weapon_type === 'sword')) +
+      group('Cung — bắn xa', gear.filter((i) => i.weapon_type === 'bow')) +
+      group('Gậy phép — nổ lan', gear.filter((i) => i.weapon_type === 'staff')) +
+      group('Giáp & bùa', gear.filter((i) => i.slot === 'armor' || i.slot === 'charm')) +
+      group('Vật phẩm tiêu hao', gear.filter((i) => i.kind === 'consumable'));
+  } else {
+    body = inventoryHtml(shop, byId);
+  }
+
   $('shopContent').innerHTML =
     '<div class="panel"><div class="panel-head"><h2>Cửa hàng vương quốc</h2>' +
-    '<span>Vàng ngân hàng: <span class="gold-text" style="font-size:1.2rem">' + fmtNum(shop.bank_gold) + '</span></span></div>' +
-    '<p class="muted small">Nâng cấp vĩnh viễn áp dụng từ ván sau: sinh lực +30 máu/cấp, sức mạnh +12% sát thương/cấp, ' +
-    'may mắn +25 vàng khởi đầu/cấp, nhanh nhẹn +4% tốc chạy/cấp. Kiếm vàng ngân hàng bằng cách hoàn thành các ván đấu.</p></div>' +
-    (upgradeItems.length ? '<div class="panel"><h3>Nâng cấp vĩnh viễn</h3><div class="cards-grid">' + upgradeItems.map(card).join('') + '</div></div>' : '') +
-    (skinItems.length ? '<div class="panel"><h3>Skin hiệp sĩ</h3><div class="cards-grid">' + skinItems.map(card).join('') + '</div></div>' : '') +
-    (!catalog.length ? '<div class="panel"><p class="empty-note">Cửa hàng hiện chưa có vật phẩm nào.</p></div>' : '');
+    '<span>Vàng: <span class="gold-text" style="font-size:1.15rem">' + fmtNum(shop.bank_gold) + '</span>' +
+    ' · Kim cương: <span class="gem-text" style="font-size:1.15rem">◆ ' + fmtNum(shop.gems) + '</span> ' +
+    '<button class="btn btn-sm" id="btnGoWallet">Nạp kim cương</button></span></div>' +
+    '<div class="shop-tabs">' + tabs.map(([id, label]) =>
+      '<button class="shop-tab' + (shopTab === id ? ' active' : '') + '" data-shop-tab="' + id + '">' + label + '</button>').join('') +
+    '</div>' + body + '</div>';
+
+  $('btnGoWallet').onclick = () => switchView('wallet');
+  $('shopContent').querySelectorAll('[data-shop-tab]').forEach((b) => {
+    b.onclick = () => { shopTab = b.dataset.shopTab; renderShop(lastShop); };
+  });
   $('shopContent').querySelectorAll('[data-buy]').forEach((b) => {
     b.onclick = async () => {
-      b.disabled = true; const old = b.textContent; b.textContent = 'Đang xử lý…';
+      b.disabled = true; const old = b.innerHTML; b.textContent = 'Đang xử lý…';
       try {
         const data = await api('/api/shop/purchase', { method: 'POST', body: { item_id: b.dataset.buy } });
         if (data.profile && currentUser) { currentUser.profile = data.profile; renderAuthArea(); }
-        toast('Mua thành công!', 'success');
+        toast('Thành công!', 'success');
         if (data.shop) renderShop(data.shop); else loadShopView();
-      } catch (e) { toast(e.message, 'error'); b.disabled = false; b.textContent = old; }
+      } catch (e) { toast(e.message, 'error'); b.disabled = false; b.innerHTML = old; }
+    };
+  });
+  bindInventoryButtons($('shopContent'));
+}
+function inventoryHtml(shop, byId) {
+  const inventory = shop.inventory || {};
+  const equipment = shop.equipment || {};
+  const stats = shop.equipment_stats || {};
+  const slotNames = { weapon: 'Vũ khí', armor: 'Giáp', charm: 'Bùa' };
+  const equippedSummary = Object.keys(slotNames).map((slot) => {
+    const item = equipment[slot] ? byId[equipment[slot]] : null;
+    return '<div class="stat-box"><span class="stat-num" style="font-size:1rem">' +
+      esc(item ? item.name : (slot === 'weapon' ? 'Cung mặc định' : '— trống —')) + '</span>' +
+      '<span class="stat-name">' + slotNames[slot] +
+      (item && item.weapon_type ? ' · ' + WEAPON_INFO[item.weapon_type].name : '') + '</span>' +
+      (item ? '<div><button class="btn btn-sm btn-ghost" data-unequip="' + slot + '">Tháo</button></div>' : '') +
+      '</div>';
+  }).join('');
+  const rows = Object.keys(inventory).sort().map((itemId) => {
+    const item = byId[itemId];
+    if (!item) return '';
+    const equipped = item.slot && equipment[item.slot] === itemId;
+    return '<div class="inv-row"><div class="inv-main">' +
+      '<strong class="rarity-' + esc(item.rarity || 'common') + '">' + esc(item.name) + '</strong> ' +
+      '<span class="badge">' + esc(RARITY_LABELS[item.rarity] || 'Thường') + '</span> ' +
+      (item.weapon_type ? '<span class="badge gold">' + WEAPON_INFO[item.weapon_type].name + '</span> ' : '') +
+      '<span class="badge ok">x' + inventory[itemId] + '</span>' +
+      (equipped ? ' <span class="badge gold">Đang trang bị</span>' : '') +
+      '<div class="muted small">' + esc(item.description) + '</div>' +
+      (item.stats ? '<div class="item-stats">' + esc(statsLabel(item.stats)) + '</div>' : '') +
+      (item.heal_pct ? '<div class="item-stats">Hồi ' + item.heal_pct + '% máu — dùng phím Q trong ván</div>' : '') +
+      '</div>' +
+      (item.kind === 'equipment' && !equipped
+        ? '<button class="btn btn-primary btn-sm" data-equip="' + esc(itemId) + '">Trang bị</button>' : '') +
+      '</div>';
+  }).join('');
+  return '<h3>Đang trang bị</h3><div class="stat-grid">' + equippedSummary + '</div>' +
+    '<p class="small">Tổng chỉ số trang bị: <span class="item-stats">' +
+    esc(statsLabel(Object.fromEntries(Object.entries(stats).filter(([, v]) => v))) || 'chưa có') + '</span></p>' +
+    '<h3 style="margin-top:1rem">Túi đồ</h3>' +
+    (rows || '<p class="empty-note">Túi đồ trống. Mua trang bị ở tab Trang bị & vật phẩm hoặc săn boss để nhặt đồ rơi.</p>');
+}
+function bindInventoryButtons(root) {
+  root.querySelectorAll('[data-equip]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const data = await api('/api/inventory/equip', { method: 'POST', body: { item_id: b.dataset.equip } });
+        if (data.profile && currentUser) { currentUser.profile = data.profile; renderAuthArea(); }
+        toast('Đã trang bị!', 'success');
+        loadShopView();
+      } catch (e) { toast(e.message, 'error'); b.disabled = false; }
+    };
+  });
+  root.querySelectorAll('[data-unequip]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const data = await api('/api/inventory/unequip', { method: 'POST', body: { slot: b.dataset.unequip } });
+        if (data.profile && currentUser) { currentUser.profile = data.profile; renderAuthArea(); }
+        toast('Đã tháo trang bị.');
+        loadShopView();
+      } catch (e) { toast(e.message, 'error'); b.disabled = false; }
+    };
+  });
+}
+
+/* ---------------- Ví / nạp kim cương giả lập ---------------- */
+async function loadWalletView() {
+  const box = $('walletContent');
+  if (!currentUser) { box.innerHTML = loginPromptHtml('Đăng nhập để xem ví kim cương và nạp giả lập.'); return; }
+  box.innerHTML = '<p class="muted">Đang tải ví…</p>';
+  try {
+    renderWallet(await api('/api/wallet'));
+  } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+}
+function renderWallet(wallet) {
+  const packages = wallet.packages || [];
+  const txs = wallet.transactions || [];
+  $('walletContent').innerHTML =
+    '<div class="panel"><div class="panel-head"><h2>Ví kim cương</h2>' +
+    '<span>Kim cương: <span class="gem-text" style="font-size:1.3rem">◆ ' + fmtNum(wallet.gems) + '</span>' +
+    ' · Vàng: <span class="gold-text">' + fmtNum(wallet.bank_gold) + '</span></span></div>' +
+    '<div class="demo-banner">Nạp giả lập (demo) — không thu tiền thật, không có cổng thanh toán. ' +
+    'Bấm nạp là kim cương vào ví ngay để mua skin/hiệu ứng/trang bị.</div>' +
+    '<div class="wallet-packages">' + packages.map((pkg) =>
+      '<div class="shop-card wallet-card"><h4>' + esc(pkg.name) + '</h4>' +
+      '<div class="pkg-gems">◆ ' + fmtNum(pkg.gems + pkg.bonus_gems) + '</div>' +
+      '<p>' + fmtNum(pkg.gems) + ' kim cương' +
+      (pkg.bonus_gems ? ' + <strong>tặng ' + fmtNum(pkg.bonus_gems) + '</strong>' : '') + '</p>' +
+      '<div class="pkg-price">' + fmtNum(pkg.price_vnd) + 'đ <span class="muted small">(giả lập)</span></div>' +
+      '<button class="btn btn-primary" data-topup="' + esc(pkg.id) + '">Nạp giả lập</button></div>').join('') +
+    '</div></div>' +
+    '<div class="panel"><h3>Lịch sử nạp giả lập</h3>' +
+    (txs.length
+      ? '<div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Gói</th><th>Giá hiển thị</th><th>Kim cương nhận</th><th>Loại</th></tr></thead><tbody>' +
+        txs.map((tx) => '<tr><td>' + esc(fmtDate(tx.created_at)) + '</td><td>' + esc(tx.package_name || tx.package_id) +
+          '</td><td>' + fmtNum(tx.price_vnd) + 'đ</td><td class="gem-text">◆ +' + fmtNum(tx.gems) +
+          '</td><td><span class="badge">Giả lập</span></td></tr>').join('') + '</tbody></table></div>'
+      : '<p class="empty-note">Chưa có giao dịch nạp giả lập nào.</p>') +
+    '</div>';
+  $('walletContent').querySelectorAll('[data-topup]').forEach((b) => {
+    b.onclick = async () => {
+      const pkg = packages.find((x) => x.id === b.dataset.topup);
+      if (!pkg) return;
+      if (!window.confirm('Nạp giả lập gói "' + pkg.name + '" (' + fmtNum(pkg.price_vnd) +
+          'đ hiển thị)? Đây là demo — KHÔNG thu tiền thật. Bạn sẽ nhận ◆ ' +
+          fmtNum(pkg.gems + pkg.bonus_gems) + ' kim cương.')) return;
+      b.disabled = true; b.textContent = 'Đang nạp…';
+      try {
+        const data = await api('/api/wallet/topup', {
+          method: 'POST',
+          body: {
+            package_id: pkg.id,
+            idempotency_key: (typeof crypto !== 'undefined' && crypto.randomUUID)
+              ? crypto.randomUUID() : 'topup-' + Date.now() + '-' + Math.random().toString(16).slice(2),
+          },
+        });
+        if (data.profile && currentUser) { currentUser.profile = data.profile; renderAuthArea(); }
+        toast('Nạp giả lập thành công: +◆ ' + fmtNum(pkg.gems + pkg.bonus_gems) + ' kim cương!', 'success');
+        if (data.wallet) renderWallet(data.wallet); else loadWalletView();
+      } catch (e) { toast(e.message, 'error'); b.disabled = false; b.textContent = 'Nạp giả lập'; }
     };
   });
 }
@@ -796,16 +1165,16 @@ function renderSoundBtn() {
 
 /* ---- Kỹ năng lên cấp ---- */
 const SKILLS = [
-  { id: 'damage', name: 'Cung cường lực', max: 8, desc: '+18% sát thương cung và tháp.', apply(g) { g.player.damage *= 1.18; } },
-  { id: 'firerate', name: 'Tay nhanh như gió', max: 8, desc: '+15% tốc độ bắn của tướng.', apply(g) { g.player.fireInterval *= 0.87; } },
-  { id: 'multishot', name: 'Mưa tên phụ', max: 4, desc: '+1 mũi tên mỗi loạt bắn.', apply(g) { g.player.projectiles += 1; } },
+  { id: 'damage', name: 'Cung cường lực', max: 8, desc: '+18% sát thương vũ khí và tháp.', apply(g) { g.player.damage *= 1.18; } },
+  { id: 'firerate', name: 'Tay nhanh như gió', max: 8, desc: '+15% tốc độ tấn công của tướng.', apply(g) { g.player.fireInterval *= 0.87; } },
+  { id: 'multishot', name: 'Mưa tên phụ', max: 4, desc: '+1 đòn đánh: thêm tên/cầu phép, kiếm chém rộng và mạnh hơn.', apply(g) { g.player.projectiles += 1; } },
   { id: 'crit', name: 'Mắt ưng', max: 6, desc: '+12% tỉ lệ chí mạng (gấp đôi sát thương).', apply(g) { g.player.critChance = clamp(g.player.critChance + 0.12, 0, 0.85); } },
   { id: 'vitality', name: 'Thể chất hiệp sĩ', max: 8, desc: '+25 máu tối đa và hồi 40 máu.', apply(g) { g.player.maxHp += 25; g.player.hp = clamp(g.player.hp + 40, 0, g.player.maxHp); } },
   { id: 'speed', name: 'Giày gió', max: 6, desc: '+10% tốc độ chạy.', apply(g) { g.player.speed *= 1.10; } },
   { id: 'arrowRain', name: 'Mưa tên trời giáng', max: 5, desc: 'Định kỳ trút mưa tên lên đám quái đông nhất.', apply() {} },
   { id: 'chain', name: 'Sét chuỗi', max: 5, desc: 'Định kỳ sét đánh lan qua nhiều quái.', apply() {} },
   { id: 'fireRing', name: 'Vòng lửa hộ thân', max: 5, desc: 'Vòng lửa quanh tướng thiêu đốt quái áp sát.', apply() {} },
-  { id: 'castle', name: 'Gia cố lâu đài', max: 6, desc: '+40 máu tối đa cho thành và sửa 140 máu thành.', apply(g) { g.castle.maxHp += 40; g.castle.hp = clamp(g.castle.hp + 140, 0, g.castle.maxHp); } },
+  { id: 'castle', name: 'Gia cố lâu đài', max: 6, desc: 'Thủ thành: +40 máu thành, sửa 140. Săn boss: +25 máu tướng, hồi 80.', apply(g) { if (g.mode === 'hunt') { g.player.maxHp += 25; g.player.hp = clamp(g.player.hp + 80, 0, g.player.maxHp); return; } g.castle.maxHp += 40; g.castle.hp = clamp(g.castle.hp + 140, 0, g.castle.maxHp); } },
   { id: 'greed', name: 'Chiến lợi phẩm', max: 5, desc: '+18% XP và vàng nhặt được.', apply(g) { g.gainMul *= 1.18; } },
 ];
 
@@ -813,26 +1182,65 @@ const SKILLS = [
 const G = {};
 function permanentUpgrades() {
   const save = (currentUser && currentUser.profile && currentUser.profile.save_data) || {};
-  return { upgrades: save.upgrades || {}, skin: save.selected_skin || null };
+  return {
+    upgrades: save.upgrades || {},
+    skin: save.selected_skin || 'skin_default',
+    selectedEffect: save.selected_effect || null,
+    equipmentStats: save.equipment_stats || {},
+    inventory: save.inventory || {},
+    weaponType: currentWeaponType(),
+  };
 }
+const WEAPON_BASE = {
+  sword: { damage: 27, fireInterval: 0.62, range: 96, critBonus: 0, speedBonus: 0, hpBonus: 30, aoe: 0 },
+  bow: { damage: 15, fireInterval: 0.45, range: 355, critBonus: 0.05, speedBonus: 0.05, hpBonus: 0, aoe: 0 },
+  staff: { damage: 35, fireInterval: 0.95, range: 335, critBonus: 0, speedBonus: 0, hpBonus: 10, aoe: 78 },
+};
 function resetRun() {
-  const { upgrades, skin } = permanentUpgrades();
+  const { upgrades, skin, selectedEffect, equipmentStats, inventory, weaponType } = permanentUpgrades();
   const cfg = gameConfig;
+  const map = selectedMap();
+  const diff = selectedDifficulty();
+  const base = WEAPON_BASE[weaponType] || WEAPON_BASE.bow;
+  const skinVisual = SKIN_VISUALS[skin] || SKIN_VISUALS.skin_default;
+  // Hiệu ứng độc lập đã chọn ghi đè hiệu ứng riêng của skin.
+  const effectId = selectedEffect || skinVisual.effect || null;
   G.state = 'menu';           // menu | playing | paused | levelup | won | over
   G.cfg = { ...cfg };
+  G.mode = selection.mode;
+  G.map = map;
+  G.diff = diff;
+  G.weaponType = weaponType;
+  G.skinId = skin;
+  G.skinVisual = skinVisual;
+  G.effectId = effectId;
+  G.effect = effectId ? EFFECT_VISUALS[effectId] : null;
   G.time = 0; G.wave = 0; G.kills = 0; G.bossKills = 0;
   G.goldEarned = 0; G.towersBuilt = 0; G.score = 0;
   G.won = false; G.wonShown = false; G.submitted = false; G.endless = false;
-  G.gainMul = 1;
+  G.gainMul = (1 + (equipmentStats.gold_pct || 0) / 100) * (effectId === 'effect_rainbow' ? 1.1 : 1);
+  G.gemsCollected = 0;
+  G.lootCollected = [];
+  // Bình máu mang theo từ túi đồ (khách được 1 bình dùng thử).
+  G.potions = currentUser
+    ? ['potion_hp', 'potion_greater', 'potion_elixir']
+        .map((id) => ({ id, count: inventory[id] || 0,
+          healPct: id === 'potion_hp' ? 40 : 100 }))
+        .filter((x) => x.count > 0)
+    : [{ id: 'potion_hp', count: 1, healPct: 40, guest: true }];
+  const maxHp = 120 + 30 * (upgrades.vitality || 0) + base.hpBonus + (equipmentStats.max_hp || 0);
   G.player = {
-    x: W / 2, y: H / 2 + 110, r: 16, angle: -Math.PI / 2, walkPhase: 0, moving: false,
-    maxHp: 120 + 30 * (upgrades.vitality || 0),
-    damage: 15 * (1 + 0.12 * (upgrades.power || 0)),
-    speed: 218 * (1 + 0.04 * (upgrades.swiftness || 0)),
-    fireInterval: 0.45, fireTimer: 0, range: 355, projectiles: 1,
-    critChance: 0.05, level: 1, xp: 0, xpNext: 6,
+    x: G.mode === 'hunt' ? 90 : W / 2, y: G.mode === 'hunt' ? H / 2 : H / 2 + 110,
+    r: 16, angle: 0, walkPhase: 0, moving: false,
+    maxHp,
+    damage: base.damage * (1 + 0.12 * (upgrades.power || 0)) * (1 + (equipmentStats.damage_pct || 0) / 100),
+    speed: 218 * (1 + 0.04 * (upgrades.swiftness || 0)) * (1 + base.speedBonus + (equipmentStats.speed_pct || 0) / 100),
+    fireInterval: base.fireInterval, fireTimer: 0, range: base.range, projectiles: 1,
+    aoe: base.aoe * (1 + (equipmentStats.aoe_pct || 0) / 100),
+    critChance: 0.05 + base.critBonus + (equipmentStats.crit_pct || 0) / 100,
+    level: 1, xp: 0, xpNext: 6,
     gold: 60 + 25 * (upgrades.fortune || 0),
-    color: skinColor(skin), hurtFlash: 0,
+    color: skinVisual.body, hurtFlash: 0, speedBoostUntil: 0,
   };
   G.player.hp = G.player.maxHp;
   G.castle = { x: W / 2, y: H / 2, r: 48, maxHp: 650, hp: 650, hurtFlash: 0 };
@@ -840,15 +1248,18 @@ function resetRun() {
   G.pickups = []; G.particles = []; G.floaters = []; G.effects = [];
   G.spawnQueue = []; G.spawnTimer = 0; G.spawnInterval = 1;
   G.intermission = 0; G.pendingLevels = 0;
-  G.skillLevels = {}; SKILLS.forEach((s) => { G.skillLevels[s.id] = 0; });
+  G.skillLevels = {}; SKILLS.forEach((sk) => { G.skillLevels[sk.id] = 0; });
   G.specialTimers = { arrowRain: 3, chain: 2.2 };
   G.buildMode = false; G.hover = null; G.selectedTower = null; G.selectedUntil = 0;
   G.shake = 0; G.bossRef = null;
-  updateBuildUI(); updateHUD(true); updateRunSummary();
+  // Săn boss: 3 khu vực chia dọc sân, cổng ở x=320 và x=640.
+  G.hunt = { zone: 0, phase: 'idle', packsLeft: 0, gateOpen: false, victoryTimer: 0, zoneBossKills: 0 };
+  updateBuildUI(); updateHUD(true); updateRunSummary(); syncControls();
 }
 function computeScore() {
-  G.score = G.kills * 15 + G.bossKills * 400 + Math.max(0, G.wave - 1) * 120 +
-    G.goldEarned + Math.floor(G.time) * 2 + (G.won ? 1000 : 0);
+  const progress = G.mode === 'hunt' ? (G.hunt ? G.hunt.zone : 0) : G.wave;
+  G.score = G.kills * 15 + G.bossKills * 400 + Math.max(0, progress - 1) * 250 +
+    G.goldEarned + Math.floor(G.time) * 2 + (G.won ? 1500 : 0);
   return G.score;
 }
 
@@ -886,34 +1297,116 @@ function pickEnemyType(wave) {
   if (wave >= 2 && roll < 0.18 + 0.30) return 'orc';
   return 'goblin';
 }
-function spawnEnemy(type) {
+function spawnEnemy(type, opts = {}) {
   if (G.enemies.length >= 75) return false;
   const base = ENEMY_TYPES[type];
-  const side = Math.floor(rand(0, 4));
-  let x, y;
-  if (side === 0) { x = rand(30, W - 30); y = -30; }
-  else if (side === 1) { x = rand(30, W - 30); y = H + 30; }
-  else if (side === 2) { x = -30; y = rand(30, H - 30); }
-  else { x = W + 30; y = rand(30, H - 30); }
-  const diffMult = { easy: 0.8, normal: 1, hard: 1.3 }[String(G.cfg.difficulty || 'normal').toLowerCase()] || 1;
-  const hpScale = (1 + (G.wave - 1) * 0.21) * (Number(G.cfg.monster_hp) || 1) * diffMult;
-  const dmgScale = (1 + (G.wave - 1) * 0.07) * (Number(G.cfg.monster_damage) || 1) * diffMult;
-  const hp = type === 'boss'
-    ? (base.hp + G.wave * 65) * (Number(G.cfg.monster_hp) || 1) * diffMult
-    : base.hp * hpScale * rand(0.9, 1.1);
+  let x = opts.x, y = opts.y;
+  if (x === undefined || y === undefined) {
+    if (G.mode === 'hunt') {
+      const zone = G.hunt.zone || 1;
+      x = (zone - 1) * (W / 3) + rand(70, W / 3 - 40);
+      y = rand(60, H - 60);
+    } else {
+      const side = Math.floor(rand(0, 4));
+      if (side === 0) { x = rand(30, W - 30); y = -30; }
+      else if (side === 1) { x = rand(30, W - 30); y = H + 30; }
+      else if (side === 2) { x = -30; y = rand(30, H - 30); }
+      else { x = W + 30; y = rand(30, H - 30); }
+    }
+  }
+  const diff = G.diff || selectedDifficulty();
+  const tier = (G.map && G.map.loot_tier) || 1;
+  const progressScale = G.mode === 'hunt'
+    ? 1 + ((G.hunt.zone || 1) - 1) * 0.55 + (tier - 1) * 0.38
+    : 1 + (G.wave - 1) * 0.21 + (tier - 1) * 0.18;
+  const hpScale = progressScale * (Number(G.cfg.monster_hp) || 1) * diff.monster_hp;
+  const dmgScale = (G.mode === 'hunt'
+    ? 1 + ((G.hunt.zone || 1) - 1) * 0.3 + (tier - 1) * 0.15
+    : 1 + (G.wave - 1) * 0.07) * (Number(G.cfg.monster_damage) || 1) * diff.monster_damage;
+  let hp;
+  if (type === 'boss') {
+    hp = G.mode === 'hunt'
+      ? (620 + (G.hunt.zone || 1) * 300 + tier * 140) * (Number(G.cfg.monster_hp) || 1) * diff.monster_hp
+      : (base.hp + G.wave * 65) * (Number(G.cfg.monster_hp) || 1) * diff.monster_hp;
+  } else {
+    hp = base.hp * hpScale * rand(0.9, 1.1);
+  }
+  const mapMonsters = (G.map && G.map.monsters) || {};
   const e = {
     type, x, y, r: base.r, hp, maxHp: hp,
-    speed: base.speed * rand(0.9, 1.08) * (1 + Math.min(0.25, G.wave * 0.012)),
+    name: type === 'boss' ? ((G.map && G.map.boss_name) || 'Boss') : (mapMonsters[type] || type),
+    tint: G.map && G.map.theme ? G.map.theme.monster_tint : null,
+    speed: base.speed * rand(0.9, 1.08),
     damage: base.damage * dmgScale,
-    gold: Math.round(base.gold * (Number(G.cfg.gold_reward) || 1)),
+    gold: Math.round(base.gold * (Number(G.cfg.gold_reward) || 1) * diff.reward_multiplier),
     xp: Math.max(1, Math.round(base.xp * (Number(G.cfg.xp_reward) || 1))),
     attackTimer: rand(0.2, 0.7), shootTimer: rand(1.2, 2.2),
-    radialTimer: 3.2, summonTimer: 6, flash: 0, walkPhase: rand(0, 6),
-    slow: 0, dead: false,
+    radialTimer: 3.2, summonTimer: 6, chargeTimer: rand(3, 4.5), chargeState: null,
+    flash: 0, walkPhase: rand(0, 6),
+    slowTimer: 0, slowFactor: 1, dotDps: 0, dotTimer: 0, dotColor: null,
+    dead: false,
   };
   G.enemies.push(e);
-  if (type === 'boss') { G.bossRef = e; addFloater(W / 2, 90, 'Chúa tể Goblin trỗi dậy!', '#ff9d99', 20); }
+  if (type === 'boss') {
+    G.bossRef = e;
+    addFloater(W / 2, 90, e.name + ' xuất hiện!', '#ff9d99', 20);
+  }
   return true;
+}
+
+/* ---- Săn Boss: khu vực / đợt quái / cổng ---- */
+function huntZoneBounds(zone) {
+  return { x1: (zone - 1) * (W / 3), x2: zone * (W / 3) };
+}
+function startHuntZone(zone) {
+  G.hunt.zone = zone;
+  G.hunt.phase = 'packs';
+  G.hunt.packsLeft = 2;
+  G.hunt.gateOpen = false;
+  G.wave = zone;
+  const zoneName = (G.map.zones && G.map.zones[zone - 1]) || ('Khu vực ' + zone);
+  showBanner('KHU VỰC ' + zone + '/3 — ' + zoneName.toUpperCase(), false);
+  addFloater(W / 2, 120, zoneName + ': diệt quái để gọi boss khu vực!', '#ffe9a8', 16);
+  spawnHuntPack();
+  updateHUD(true); updateRunSummary();
+}
+function spawnHuntPack() {
+  const zone = G.hunt.zone;
+  const count = 5 + zone * 2 + Math.floor(rand(0, 3));
+  for (let i = 0; i < count; i++) {
+    const roll = Math.random();
+    const type = zone >= 2 && roll < 0.2 ? 'spitter' : roll < 0.5 ? 'orc' : 'goblin';
+    spawnEnemy(type);
+  }
+  G.hunt.packsLeft--;
+}
+function spawnHuntBoss() {
+  G.hunt.phase = 'boss';
+  const { x1, x2 } = huntZoneBounds(G.hunt.zone);
+  spawnEnemy('boss', { x: (x1 + x2) / 2 + 60, y: H / 2 });
+  showBanner('BOSS KHU VỰC ' + G.hunt.zone + ' — ' + String(G.map.boss_name).toUpperCase(), true);
+  sfx.boss();
+  updateHUD(true);
+}
+function onHuntBossKilled(e) {
+  G.hunt.zoneBossKills++;
+  // Đồ rơi trên mặt đất để nhặt: vàng/kim cương/bình máu/trang bị (hiển thị).
+  dropPickup(e.x - 34, e.y + 14, 'gold', Math.round(e.gold * 0.7 * G.gainMul));
+  dropPickup(e.x + 34, e.y + 14, 'gems', 2 + G.hunt.zone);
+  dropPickup(e.x, e.y + 38, 'potion', 30);
+  const lootNames = ['Kiếm', 'Cung', 'Gậy phép', 'Giáp', 'Bùa'];
+  dropPickup(e.x, e.y - 30, 'item', lootNames[Math.floor(Math.random() * lootNames.length)]);
+  if (G.hunt.zone >= 3) {
+    G.hunt.phase = 'victory';
+    G.hunt.victoryTimer = 1.6;
+    showBanner('ĐÃ HẠ BOSS CUỐI — NHẶT ĐỒ RƠI!', false);
+  } else {
+    G.hunt.phase = 'gate';
+    G.hunt.gateOpen = true;
+    showBanner('CỔNG ĐÃ MỞ — ĐI SANG KHU VỰC ' + (G.hunt.zone + 1) + '!', false);
+    addFloater(W / 2, 120, 'Nhặt đồ rơi rồi đi qua cổng phát sáng ở giữa tường ngăn.', '#a5e392', 15);
+  }
+  sfx.victory();
 }
 function showBanner(text, isBoss) {
   const b = $('waveBanner');
@@ -941,6 +1434,31 @@ function damageEnemy(e, dmg, isCrit) {
   if (isCrit) addFloater(e.x, e.y - e.r - 6, Math.round(dmg) + '!', '#ffd94d', 17);
   if (e.hp <= 0) killEnemy(e);
 }
+function applyEffectHit(e, dmg) {
+  /* Flavor gameplay của hiệu ứng bắn đang chọn (cân bằng nhẹ). */
+  if (!G.effectId || e.dead) return;
+  if (G.effectId === 'effect_fire') {
+    e.dotDps = Math.max(e.dotDps, dmg * 0.16); e.dotTimer = Math.max(e.dotTimer, 2); e.dotColor = '#e8762d';
+  } else if (G.effectId === 'effect_poison') {
+    e.dotDps = Math.max(e.dotDps, dmg * 0.13); e.dotTimer = Math.max(e.dotTimer, 3); e.dotColor = '#58b368';
+  } else if (G.effectId === 'effect_ice') {
+    e.slowTimer = Math.max(e.slowTimer, 1.2); e.slowFactor = 0.55;
+    burst(e.x, e.y, '#bdeaff', 4, 70);
+  } else if (G.effectId === 'effect_lightning') {
+    let nearest = null, nd = 150 * 150;
+    for (const o of G.enemies) {
+      if (o === e || o.dead) continue;
+      const d = dist2(e.x, e.y, o.x, o.y);
+      if (d < nd) { nd = d; nearest = o; }
+    }
+    if (nearest) {
+      G.effects.push({ kind: 'bolt', x1: e.x, y1: e.y - 8, x2: nearest.x, y2: nearest.y - 8, ttl: 0.18, maxTtl: 0.18 });
+      damageEnemy(nearest, dmg * 0.35, false);
+    }
+  }
+  // effect_void: +20% sát thương trực tiếp (xử lý lúc trúng đạn/chém).
+  // effect_rainbow: +10% vàng nhặt (xử lý ở gainMul).
+}
 function killEnemy(e) {
   e.dead = true;
   G.kills++;
@@ -952,20 +1470,31 @@ function killEnemy(e) {
     G.bossKills++;
     G.bossRef = null;
     G.shake = 10;
-    dropPickup(e.x - 24, e.y + 10, 'gold', Math.round(e.gold * 0.6 * G.gainMul));
-    dropPickup(e.x + 24, e.y + 10, 'gold', Math.round(e.gold * 0.4 * G.gainMul));
-    addFloater(e.x, e.y - 60, 'HẠ BOSS! +' + e.gold + ' vàng', '#ffd94d', 20);
-    toast('Đã hạ boss wave ' + G.wave + '!', 'success');
-  } else if (Math.random() < 0.68) {
-    dropPickup(e.x + rand(-12, 12), e.y + rand(-12, 12), 'gold', Math.max(1, Math.round(e.gold * G.gainMul)));
+    if (G.mode === 'hunt') {
+      onHuntBossKilled(e);
+    } else {
+      dropPickup(e.x - 24, e.y + 10, 'gold', Math.round(e.gold * 0.6 * G.gainMul));
+      dropPickup(e.x + 24, e.y + 10, 'gold', Math.round(e.gold * 0.4 * G.gainMul));
+      if (Math.random() < 0.5) dropPickup(e.x, e.y - 26, 'gems', 1 + Math.floor(rand(0, 3)));
+      addFloater(e.x, e.y - 60, 'HẠ BOSS! +' + e.gold + ' vàng', '#ffd94d', 20);
+      toast('Đã hạ ' + e.name + ' (wave ' + G.wave + ')!', 'success');
+    }
+  } else {
+    if (Math.random() < 0.68) {
+      dropPickup(e.x + rand(-12, 12), e.y + rand(-12, 12), 'gold', Math.max(1, Math.round(e.gold * G.gainMul)));
+    }
+    // Quái thường săn boss thỉnh thoảng rơi bình máu/kim cương nhỏ.
+    if (G.mode === 'hunt' && Math.random() < 0.045) dropPickup(e.x, e.y, 'potion', 25);
+    else if (G.mode === 'hunt' && Math.random() < 0.03) dropPickup(e.x, e.y, 'gems', 1);
   }
 }
 function dropPickup(x, y, kind, value) {
-  if (G.pickups.length > 130) {
-    const same = G.pickups.find((p) => p.kind === kind);
+  if (G.pickups.length > 130 && (kind === 'xp' || kind === 'gold')) {
+    const same = G.pickups.find((pk) => pk.kind === kind);
     if (same) { same.value += value; return; }
   }
-  G.pickups.push({ x: clamp(x, 14, W - 14), y: clamp(y, 14, H - 14), kind, value, vx: rand(-26, 26), vy: rand(-26, 26), bob: rand(0, 6) });
+  G.pickups.push({ x: clamp(x, 16, W - 16), y: clamp(y, 16, H - 16), kind, value,
+    vx: rand(-26, 26), vy: rand(-26, 26), bob: rand(0, 6) });
 }
 function gainXp(amount) {
   const p = G.player;
@@ -1052,21 +1581,52 @@ function update(dt) {
   const mLen = Math.hypot(mx, my);
   p.moving = mLen > 0.05;
   if (p.moving) {
-    const sp = p.speed * Math.min(1, mLen);
+    const boost = performance.now() < (p.speedBoostUntil || 0) ? 1.35 : 1;
+    const sp = p.speed * boost * Math.min(1, mLen);
+    const prevX = p.x;
     p.x = clamp(p.x + (mx / (mLen || 1)) * sp * dt, p.r, W - p.r);
     p.y = clamp(p.y + (my / (mLen || 1)) * sp * dt, p.r, H - p.r);
     p.walkPhase += dt * 11;
-    // Không đi xuyên lâu đài
-    const dC = Math.hypot(p.x - castle.x, p.y - castle.y);
-    const minD = castle.r + p.r - 6;
-    if (dC < minD && dC > 0.01) {
-      p.x = castle.x + ((p.x - castle.x) / dC) * minD;
-      p.y = castle.y + ((p.y - castle.y) / dC) * minD;
+    if (G.mode === 'hunt') {
+      // Tường ngăn khu vực: chỉ qua được cổng giữa khi boss khu đã chết.
+      for (const wallX of [W / 3, (2 * W) / 3]) {
+        const gateHalf = 52;
+        const inGate = Math.abs(p.y - H / 2) < gateHalf;
+        const gateForWall = G.hunt.gateOpen &&
+          ((wallX === W / 3 && G.hunt.zone === 1) || (wallX === (2 * W) / 3 && G.hunt.zone === 2));
+        if (!inGate || !gateForWall) {
+          if (prevX < wallX && p.x >= wallX - p.r && prevX <= wallX) p.x = Math.min(p.x, wallX - p.r);
+          if (prevX > wallX && p.x <= wallX + p.r && prevX >= wallX) p.x = Math.max(p.x, wallX + p.r);
+        }
+      }
+      // Sang khu vực mới -> bắt đầu đợt quái của khu đó.
+      const zoneNow = clamp(Math.floor(p.x / (W / 3)) + 1, 1, 3);
+      if (zoneNow > G.hunt.zone && G.hunt.phase === 'gate') startHuntZone(zoneNow);
+    } else {
+      // Không đi xuyên lâu đài
+      const dC = Math.hypot(p.x - castle.x, p.y - castle.y);
+      const minD = castle.r + p.r - 6;
+      if (dC < minD && dC > 0.01) {
+        p.x = castle.x + ((p.x - castle.x) / dC) * minD;
+        p.y = castle.y + ((p.y - castle.y) / dC) * minD;
+      }
     }
   }
 
-  /* Sinh quái / chuyển wave */
-  if (G.spawnQueue.length) {
+  /* Sinh quái / chuyển wave / khu vực săn boss */
+  if (G.mode === 'hunt') {
+    if (G.hunt.phase === 'packs' && !G.enemies.length) {
+      if (G.hunt.packsLeft > 0) {
+        spawnHuntPack();
+        addFloater(W / 2, 110, 'Đợt quái tiếp theo!', '#ffb3ae', 15);
+      } else {
+        spawnHuntBoss();
+      }
+    } else if (G.hunt.phase === 'victory') {
+      G.hunt.victoryTimer -= dt;
+      if (G.hunt.victoryTimer <= 0) { huntVictory(); return; }
+    }
+  } else if (G.spawnQueue.length) {
     G.spawnTimer -= dt;
     if (G.spawnTimer <= 0) {
       if (spawnEnemy(G.spawnQueue[0])) G.spawnQueue.shift();
@@ -1087,12 +1647,12 @@ function update(dt) {
     }
   }
 
-  /* Tướng tự bắn quái gần nhất */
+  /* Tướng tự tấn công quái gần nhất theo loại vũ khí */
   let nearest = null, nd = p.range * p.range;
   const inRange = [];
   for (const e of G.enemies) {
     const d = dist2(p.x, p.y, e.x, e.y);
-    if (d <= p.range * p.range) inRange.push([d, e]);
+    if (d <= (p.range + e.r) * (p.range + e.r)) inRange.push([d, e]);
     if (d < nd) { nd = d; nearest = e; }
   }
   if (nearest) p.angle = Math.atan2(nearest.y - p.y, nearest.x - p.x);
@@ -1101,18 +1661,50 @@ function update(dt) {
   if (nearest && p.fireTimer <= 0) {
     p.fireTimer = p.fireInterval;
     inRange.sort((a, b) => a[0] - b[0]);
-    for (let i = 0; i < p.projectiles; i++) {
-      const target = inRange[Math.min(i, inRange.length - 1)][1];
-      const spread = inRange.length > i ? 0 : (i - (p.projectiles - 1) / 2) * 0.13;
-      const ang = Math.atan2(target.y - p.y, target.x - p.x) + spread;
-      const crit = Math.random() < p.critChance;
-      G.arrows.push({
-        x: p.x + Math.cos(ang) * 20, y: p.y + Math.sin(ang) * 20,
-        vx: Math.cos(ang) * 540, vy: Math.sin(ang) * 540,
-        dmg: p.damage * (crit ? 2 : 1), crit, ttl: 0.85, fromTower: false,
+    const voidMul = G.effectId === 'effect_void' ? 1.2 : 1;
+    if (G.weaponType === 'sword') {
+      // Kiếm: chém vòng cung trước mặt, trúng mọi quái trong tầm + góc chém.
+      // Skill thêm đòn: vòng cung rộng dần tới chém quanh người, mạnh hơn.
+      const arcHalf = Math.min(Math.PI, 1.05 + (p.projectiles - 1) * 0.55);
+      const dmgMul = (1 + (p.projectiles - 1) * 0.12) * voidMul;
+      G.effects.push({ kind: 'slash', x: p.x, y: p.y, angle: p.angle, arc: arcHalf,
+        r: p.range + 14, ttl: 0.22, maxTtl: 0.22,
+        color: G.effect ? G.effect.color : '#dfe9f5' });
+      sfx.shoot();
+      [...G.enemies].forEach((e) => {
+        const d = Math.hypot(e.x - p.x, e.y - p.y);
+        if (d > p.range + e.r) return;
+        let diff = Math.atan2(e.y - p.y, e.x - p.x) - p.angle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= arcHalf) {
+          const crit = Math.random() < p.critChance;
+          const dmg = p.damage * dmgMul * (crit ? 2 : 1);
+          damageEnemy(e, dmg, crit);
+          applyEffectHit(e, dmg);
+          burst(e.x, e.y, G.effect ? G.effect.color : '#dfe9f5', 4, 110);
+        }
       });
+      G.enemies = G.enemies.filter((e) => !e.dead);
+    } else {
+      // Cung: tên nhanh chí mạng cao. Gậy phép: cầu phép chậm, nổ lan.
+      const isStaff = G.weaponType === 'staff';
+      for (let i = 0; i < p.projectiles; i++) {
+        const target = inRange[Math.min(i, inRange.length - 1)][1];
+        const spread = inRange.length > i ? 0 : (i - (p.projectiles - 1) / 2) * 0.13;
+        const ang = Math.atan2(target.y - p.y, target.x - p.x) + spread;
+        const crit = Math.random() < p.critChance;
+        const speed = isStaff ? 335 : 560;
+        G.arrows.push({
+          x: p.x + Math.cos(ang) * 20, y: p.y + Math.sin(ang) * 20 - 6,
+          vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
+          dmg: p.damage * voidMul * (crit ? 2 : 1), crit,
+          ttl: isStaff ? 1.15 : 0.85, fromTower: false,
+          orb: isStaff, aoe: isStaff ? p.aoe : 0, effectId: G.effectId,
+        });
+      }
+      sfx.shoot();
     }
-    sfx.shoot();
   }
 
   /* Kỹ năng định kỳ + vòng lửa */
@@ -1164,12 +1756,23 @@ function update(dt) {
   }
 
   /* Quái di chuyển / tấn công */
-  for (const e of G.enemies) {
+  for (const e of [...G.enemies]) {
+    if (e.dead) continue;
     e.flash = Math.max(0, e.flash - dt);
     e.walkPhase += dt * (e.type === 'goblin' ? 13 : 8);
+    if (e.slowTimer > 0) e.slowTimer -= dt;
+    if (e.dotTimer > 0 && e.dotDps > 0) {
+      e.dotTimer -= dt;
+      if (Math.random() < 0.3) {
+        G.particles.push({ x: e.x + rand(-e.r, e.r) * 0.6, y: e.y - e.r * 0.5,
+          vx: rand(-12, 12), vy: rand(-46, -22), ttl: 0.4, color: e.dotColor || '#e8762d', r: rand(2, 3.6) });
+      }
+      damageEnemy(e, e.dotDps * dt, false);
+      if (e.dead) continue;
+    }
     const dPlayer = Math.hypot(p.x - e.x, p.y - e.y);
     const dCastle = Math.hypot(castle.x - e.x, castle.y - e.y);
-    const chasePlayer = e.type !== 'boss' && dPlayer < 150;
+    const chasePlayer = G.mode === 'hunt' || (e.type !== 'boss' && dPlayer < 150);
     e.attackTimer -= dt;
 
     if (e.type === 'spitter') {
@@ -1208,6 +1811,36 @@ function update(dt) {
       }
     }
 
+    if (e.type === 'boss' && G.mode === 'hunt') {
+      // Boss săn boss: lao thẳng vào tướng theo chu kỳ.
+      e.chargeTimer -= dt;
+      if (e.chargeState === 'telegraph') {
+        e.chargeStateTimer -= dt;
+        if (e.chargeStateTimer <= 0) {
+          e.chargeState = 'charging';
+          e.chargeStateTimer = 0.55;
+          const ang = Math.atan2(p.y - e.y, p.x - e.x);
+          e.chargeVx = Math.cos(ang) * 430;
+          e.chargeVy = Math.sin(ang) * 430;
+          sfx.boss();
+        }
+      } else if (e.chargeState === 'charging') {
+        e.chargeStateTimer -= dt;
+        e.x = clamp(e.x + e.chargeVx * dt, e.r, W - e.r);
+        e.y = clamp(e.y + e.chargeVy * dt, e.r, H - e.r);
+        burst(e.x, e.y + e.r * 0.6, '#b8a37e', 2, 70);
+        if (dPlayer < e.r + p.r + 4 && e.attackTimer <= 0) {
+          e.attackTimer = 1.0;
+          hurtPlayer(e.damage * 1.15);
+          if (G.state !== 'playing') return;
+        }
+        if (e.chargeStateTimer <= 0) { e.chargeState = null; e.chargeTimer = rand(3.4, 4.6); }
+      } else if (e.chargeTimer <= 0 && dPlayer > 130) {
+        e.chargeState = 'telegraph';
+        e.chargeStateTimer = 0.65;
+        addFloater(e.x, e.y - e.r - 18, 'Boss sắp lao tới!', '#ff9d99', 15);
+      }
+    }
     if (e.type === 'boss') {
       e.radialTimer -= dt;
       if (e.radialTimer <= 0) {
@@ -1253,16 +1886,52 @@ function update(dt) {
   G.enemies = G.enemies.filter((e) => !e.dead);
   if (G.bossRef && G.bossRef.dead) G.bossRef = null;
 
-  /* Tên của tướng/tháp */
+  /* Tên của tướng/tháp, cầu phép của gậy */
   for (const a of G.arrows) {
     a.x += a.vx * dt; a.y += a.vy * dt; a.ttl -= dt;
+    if (a.effectId && EFFECT_VISUALS[a.effectId] && Math.random() < 0.75) {
+      const visual = EFFECT_VISUALS[a.effectId];
+      const rainbowColors = ['#e0524d', '#e8762d', '#facc15', '#6fbf5a', '#5aa7e8', '#a855f7'];
+      G.particles.push({
+        x: a.x, y: a.y, vx: rand(-16, 16), vy: rand(-16, 16),
+        ttl: rand(0.2, 0.42),
+        color: a.effectId === 'effect_rainbow'
+          ? rainbowColors[Math.floor(performance.now() / 90) % rainbowColors.length]
+          : (Math.random() < 0.5 ? visual.color : visual.trail),
+        r: a.orb ? rand(2.6, 4.4) : rand(1.6, 3),
+      });
+    }
+    let hit = null;
     for (const e of G.enemies) {
-      if (!e.dead && dist2(a.x, a.y, e.x, e.y) <= (e.r + 5) * (e.r + 5)) {
-        damageEnemy(e, a.dmg, a.crit);
-        burst(a.x, a.y, a.crit ? '#ffd94d' : '#f3e7cf', 3, 80);
-        a.ttl = 0;
+      if (!e.dead && dist2(a.x, a.y, e.x, e.y) <= (e.r + (a.orb ? 9 : 5)) * (e.r + (a.orb ? 9 : 5))) {
+        hit = e;
         break;
       }
+    }
+    if (hit || (a.orb && a.ttl <= 0)) {
+      if (a.orb) {
+        // Cầu phép nổ lan: quái trong bán kính AoE ăn sát thương giảm dần.
+        const aoe = a.aoe || 74;
+        G.effects.push({ kind: 'blast', x: a.x, y: a.y, r: aoe, ttl: 0.32, maxTtl: 0.32,
+          color: a.effectId && EFFECT_VISUALS[a.effectId] ? EFFECT_VISUALS[a.effectId].color : '#a678e8' });
+        burst(a.x, a.y, a.effectId && EFFECT_VISUALS[a.effectId] ? EFFECT_VISUALS[a.effectId].color : '#a678e8', 16, 170);
+        [...G.enemies].forEach((e) => {
+          const d = Math.hypot(e.x - a.x, e.y - a.y);
+          if (d <= aoe + e.r) {
+            const falloff = clamp(1 - (d / (aoe + e.r)) * 0.55, 0.45, 1);
+            const dmg = a.dmg * falloff;
+            damageEnemy(e, dmg, a.crit && e === hit);
+            applyEffectHit(e, dmg);
+          }
+        });
+        sfx.hit();
+      } else if (hit) {
+        damageEnemy(hit, a.dmg, a.crit);
+        applyEffectHit(hit, a.dmg);
+        burst(a.x, a.y, a.crit ? '#ffd94d'
+          : (a.effectId && EFFECT_VISUALS[a.effectId] ? EFFECT_VISUALS[a.effectId].color : '#f3e7cf'), 3, 80);
+      }
+      a.ttl = 0;
     }
   }
   G.arrows = G.arrows.filter((a) => a.ttl > 0 && a.x > -30 && a.x < W + 30 && a.y > -30 && a.y < H + 30);
@@ -1276,7 +1945,7 @@ function update(dt) {
       hurtPlayer(s.dmg);
       burst(s.x, s.y, s.kind === 'poison' ? '#7ee08a' : '#e0524d', 8, 110);
       if (G.state !== 'playing') return;
-    } else if (s.kind === 'poison' && dist2(s.x, s.y, castle.x, castle.y) <= (castle.r + s.r) * (castle.r + s.r)) {
+    } else if (G.mode !== 'hunt' && s.kind === 'poison' && dist2(s.x, s.y, castle.x, castle.y) <= (castle.r + s.r) * (castle.r + s.r)) {
       s.ttl = 0;
       hurtCastle(s.dmg);
       if (G.state !== 'playing') return;
@@ -1294,15 +1963,28 @@ function update(dt) {
       pk.vy += ((p.y - pk.y) / (d || 1)) * pull * dt * 4;
     } else { pk.vx *= 0.88; pk.vy *= 0.88; }
     pk.x += pk.vx * dt; pk.y += pk.vy * dt;
-    if (d < p.r + 12) {
+    if (d < p.r + 14) {
       pk.collected = true;
-      if (pk.kind === 'xp') { gainXp(pk.value); }
-      else {
+      if (pk.kind === 'xp') { gainXp(pk.value); sfx.pickup(); }
+      else if (pk.kind === 'gems') {
+        G.gemsCollected += pk.value;
+        addFloater(p.x, p.y - 30, '+◆ ' + pk.value + ' kim cương', '#6fd3f2', 14);
+        sfx.gold();
+      } else if (pk.kind === 'potion') {
+        const heal = Math.round(p.maxHp * (pk.value || 25) / 100);
+        p.hp = clamp(p.hp + heal, 0, p.maxHp);
+        addFloater(p.x, p.y - 30, '+' + heal + ' máu', '#a5e392', 14);
+        sfx.pickup();
+      } else if (pk.kind === 'item') {
+        G.lootCollected.push(String(pk.value));
+        addFloater(p.x, p.y - 34, 'Nhặt được: ' + pk.value + '!', '#c084fc', 15);
+        burst(p.x, p.y - 16, '#c084fc', 16, 140);
+        sfx.levelup();
+      } else {
         p.gold += pk.value; G.goldEarned += pk.value;
         addFloater(p.x, p.y - 30, '+' + pk.value + ' vàng', '#ffd94d', 13);
         sfx.gold();
       }
-      if (pk.kind === 'xp') sfx.pickup();
     }
   }
   G.pickups = G.pickups.filter((pk) => !pk.collected);
@@ -1312,10 +1994,12 @@ function update(dt) {
   updateHUD(false);
 }
 function moveEnemy(e, tx, ty, dt) {
+  if (e.chargeState === 'charging' || e.chargeState === 'telegraph') return;
   const dx = tx - e.x, dy = ty - e.y;
   const d = Math.hypot(dx, dy) || 1;
-  e.x += (dx / d) * e.speed * dt;
-  e.y += (dy / d) * e.speed * dt;
+  const slow = e.slowTimer > 0 ? (e.slowFactor || 0.55) : 1;
+  e.x += (dx / d) * e.speed * slow * dt;
+  e.y += (dy / d) * e.speed * slow * dt;
 }
 function updateFx(dt) {
   for (const pt of G.particles) { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 130 * dt; pt.ttl -= dt; }
@@ -1340,35 +2024,80 @@ function render() {
   ctx.save();
   if (G.shake > 0) ctx.translate(rand(-G.shake, G.shake) * 0.5, rand(-G.shake, G.shake) * 0.5);
 
-  /* Nền cỏ + đường mòn */
+  /* Nền theo theme bản đồ + đường mòn */
+  const theme = (G.map && G.map.theme) || {};
   const grad = ctx.createRadialGradient(W / 2, H / 2, 60, W / 2, H / 2, 640);
-  grad.addColorStop(0, '#476b34'); grad.addColorStop(0.55, '#38592a'); grad.addColorStop(1, '#27431f');
+  grad.addColorStop(0, theme.bg || '#476b34');
+  grad.addColorStop(0.55, theme.bg || '#38592a');
+  grad.addColorStop(1, theme.bg2 || '#27431f');
   ctx.fillStyle = grad; ctx.fillRect(-20, -20, W + 40, H + 40);
   ctx.strokeStyle = 'rgba(0,0,0,.07)'; ctx.lineWidth = 1;
   for (let x = 0; x <= W; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
   for (let y = 0; y <= H; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-  ctx.fillStyle = 'rgba(190,160,105,.20)';
-  ctx.beginPath(); ctx.ellipse(castle.x, castle.y, 128, 104, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillRect(castle.x - 26, castle.y, 52, H - castle.y);
-  ctx.fillRect(0, castle.y - 22, castle.x, 44);
-  ctx.fillRect(castle.x, castle.y - 22, W - castle.x, 44);
+  ctx.fillStyle = theme.path || 'rgba(190,160,105,.20)';
+  if (G.mode === 'hunt') {
+    ctx.fillRect(0, H / 2 - 30, W, 60);
+    // Tường ngăn + cổng giữa các khu vực
+    for (const [idx, wallX] of [[1, W / 3], [2, (2 * W) / 3]]) {
+      const gateOpen = G.hunt.gateOpen && G.hunt.zone === idx;
+      const passed = G.hunt.zone > idx;
+      ctx.fillStyle = 'rgba(20,14,7,.55)';
+      ctx.fillRect(wallX - 7, 0, 14, H / 2 - 52);
+      ctx.fillRect(wallX - 7, H / 2 + 52, 14, H / 2 - 52);
+      ctx.strokeStyle = theme.accent || '#8fce6a'; ctx.lineWidth = 2;
+      ctx.strokeRect(wallX - 7, 0, 14, H / 2 - 52);
+      ctx.strokeRect(wallX - 7, H / 2 + 52, 14, H / 2 - 52);
+      if (gateOpen || passed) {
+        const pulse = 0.35 + Math.sin(performance.now() / 220) * 0.18;
+        ctx.fillStyle = 'rgba(126,224,138,' + pulse + ')';
+        ctx.fillRect(wallX - 9, H / 2 - 52, 18, 104);
+        ctx.fillStyle = '#dfffd9'; ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('CỔNG', wallX, H / 2 - 64);
+      } else {
+        ctx.fillStyle = 'rgba(224,82,77,.5)';
+        ctx.fillRect(wallX - 7, H / 2 - 52, 14, 104);
+        ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = 3;
+        for (let gy = H / 2 - 44; gy < H / 2 + 52; gy += 16) {
+          ctx.beginPath(); ctx.moveTo(wallX - 7, gy); ctx.lineTo(wallX + 7, gy); ctx.stroke();
+        }
+        ctx.fillStyle = '#ffb3ae'; ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('KHÓA', wallX, H / 2 - 64);
+      }
+    }
+    // Nhãn khu vực
+    ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let zone = 1; zone <= 3; zone++) {
+      const cx = (zone - 0.5) * (W / 3);
+      const zoneName = (G.map.zones && G.map.zones[zone - 1]) || ('Khu vực ' + zone);
+      ctx.fillStyle = zone === G.hunt.zone ? 'rgba(255,233,168,.95)' : 'rgba(255,255,255,.45)';
+      ctx.fillText('Khu ' + zone + ': ' + zoneName, cx, 22);
+    }
+  } else {
+    ctx.beginPath(); ctx.ellipse(castle.x, castle.y, 128, 104, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(castle.x - 26, castle.y, 52, H - castle.y);
+    ctx.fillRect(0, castle.y - 22, castle.x, 44);
+    ctx.fillRect(castle.x, castle.y - 22, W - castle.x, 44);
+  }
 
   for (const d of decor) {
     if (d.kind === 'tree') {
       ellipse(d.x, d.y + 12 * d.s, 17 * d.s, 6 * d.s, 'rgba(0,0,0,.22)');
       ctx.fillStyle = '#5a4023'; ctx.fillRect(d.x - 3 * d.s, d.y, 6 * d.s, 15 * d.s);
-      circle(d.x, d.y - 12 * d.s, 16 * d.s, '#2e5a26');
+      circle(d.x, d.y - 12 * d.s, 16 * d.s, theme.decor || '#2e5a26');
       circle(d.x - 10 * d.s, d.y - 4 * d.s, 11 * d.s, '#38682e');
       circle(d.x + 10 * d.s, d.y - 5 * d.s, 12 * d.s, '#31602a');
     } else if (d.kind === 'rock') {
       ellipse(d.x, d.y, 13 * d.s, 9 * d.s, '#7c7f7a');
       ellipse(d.x - 4 * d.s, d.y - 3 * d.s, 8 * d.s, 5 * d.s, '#969a93');
     } else {
-      ctx.strokeStyle = 'rgba(140,200,105,.55)'; ctx.lineWidth = 2;
+      ctx.strokeStyle = theme.accent || 'rgba(140,200,105,.55)'; ctx.globalAlpha = 0.55; ctx.lineWidth = 2;
       for (let i = -1; i <= 1; i++) {
         ctx.beginPath(); ctx.moveTo(d.x + i * 5, d.y);
         ctx.quadraticCurveTo(d.x + i * 7, d.y - 9 * d.s, d.x + i * 9, d.y - 13 * d.s); ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     }
   }
 
@@ -1388,6 +2117,40 @@ function render() {
       ctx.fillStyle = '#7ee08a'; ctx.fillRect(-5, -5, 10, 10);
       ctx.fillStyle = '#d9ffd9'; ctx.fillRect(-2.5, -2.5, 5, 5);
       ctx.restore();
+    } else if (pk.kind === 'gems') {
+      ctx.save(); ctx.translate(pk.x, pk.y + bobY);
+      ctx.fillStyle = 'rgba(111,211,242,.35)'; ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#6fd3f2';
+      ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(7, -2); ctx.lineTo(0, 11); ctx.lineTo(-7, -2); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#dff6ff';
+      ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(7, -2); ctx.lineTo(-7, -2); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    } else if (pk.kind === 'potion') {
+      ctx.save(); ctx.translate(pk.x, pk.y + bobY);
+      ctx.fillStyle = 'rgba(224,82,77,.3)'; ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#8d2f2c'; ctx.beginPath(); ctx.roundRect(-6, -3, 12, 14, 5); ctx.fill();
+      ctx.fillStyle = '#e0524d'; ctx.beginPath(); ctx.roundRect(-4.5, 1, 9, 8, 4); ctx.fill();
+      ctx.fillStyle = '#c7ccd4'; ctx.fillRect(-2.5, -9, 5, 6);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('+', 0, 5);
+      ctx.restore();
+    } else if (pk.kind === 'item') {
+      const pulse = 15 + Math.sin(performance.now() / 200) * 2.5;
+      ctx.save(); ctx.translate(pk.x, pk.y + bobY);
+      ctx.fillStyle = 'rgba(192,132,252,.32)'; ctx.beginPath(); ctx.arc(0, 0, pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, pulse, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#3a2a16'; ctx.beginPath(); ctx.roundRect(-11, -6, 22, 15, 3); ctx.fill();
+      ctx.fillStyle = '#e8b93e'; ctx.fillRect(-11, -2, 22, 3);
+      ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(pk.value).charAt(0), 0, 4);
+      ctx.restore();
+      ctx.fillStyle = '#e9d5ff'; ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 3;
+      ctx.strokeText(String(pk.value), pk.x, pk.y - 24 + bobY);
+      ctx.fillText(String(pk.value), pk.x, pk.y - 24 + bobY);
     } else {
       circle(pk.x, pk.y + bobY, 7, '#e8b93e');
       circle(pk.x, pk.y + bobY, 4.5, '#f7dc7d');
@@ -1405,7 +2168,7 @@ function render() {
     ctx.fillStyle = 'rgba(232,185,62,.07)'; ctx.fill();
   }
 
-  drawCastle(castle);
+  if (G.mode !== 'hunt') drawCastle(castle);
   const sorted = [...G.enemies].sort((a, b) => a.y - b.y);
   for (const e of sorted) drawEnemy(e);
   drawPlayer(p);
@@ -1414,12 +2177,20 @@ function render() {
   ctx.lineCap = 'round';
   for (const a of G.arrows) {
     const ang = Math.atan2(a.vy, a.vx);
-    ctx.strokeStyle = a.crit ? '#ffd94d' : (a.fromTower ? '#c9e4ff' : '#f3e7cf');
+    const visual = a.effectId ? EFFECT_VISUALS[a.effectId] : null;
+    if (a.orb) {
+      const orbColor = visual ? visual.color : '#a678e8';
+      circle(a.x, a.y, 13, orbColor + '55');
+      circle(a.x, a.y, 8.5, orbColor);
+      circle(a.x - 2.5, a.y - 2.5, 3.2, visual ? visual.trail : '#e9d5ff');
+      continue;
+    }
+    ctx.strokeStyle = a.crit ? '#ffd94d' : (a.fromTower ? '#c9e4ff' : (visual ? visual.color : '#f3e7cf'));
     ctx.lineWidth = a.crit ? 3.4 : 2.6;
     ctx.beginPath();
     ctx.moveTo(a.x - Math.cos(ang) * 13, a.y - Math.sin(ang) * 13);
     ctx.lineTo(a.x, a.y); ctx.stroke();
-    circle(a.x, a.y, 2.2, a.crit ? '#ffd94d' : '#fff');
+    circle(a.x, a.y, visual ? 3 : 2.2, a.crit ? '#ffd94d' : (visual ? visual.trail : '#fff'));
   }
   /* Đạn quái */
   for (const s of G.enemyShots) {
@@ -1441,6 +2212,23 @@ function render() {
         const ry = ef.y + Math.sin(a) * ef.r * 0.8 * (0.25 + ((i * 53) % 70) / 100);
         ctx.beginPath(); ctx.moveTo(rx + 16, ry - 42); ctx.lineTo(rx, ry); ctx.stroke();
       }
+    } else if (ef.kind === 'slash') {
+      // Vệt chém kiếm theo màu hiệu ứng đang chọn.
+      ctx.beginPath();
+      ctx.arc(ef.x, ef.y, ef.r, ef.angle - ef.arc, ef.angle + ef.arc);
+      ctx.strokeStyle = ef.color; ctx.globalAlpha = alpha * 0.9; ctx.lineWidth = 9;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ef.x, ef.y, ef.r * 0.78, ef.angle - ef.arc * 0.92, ef.angle + ef.arc * 0.92);
+      ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = alpha * 0.55; ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (ef.kind === 'blast') {
+      const rr = ef.r * (1.15 - alpha * 0.35);
+      ctx.beginPath(); ctx.arc(ef.x, ef.y, rr, 0, Math.PI * 2);
+      ctx.fillStyle = ef.color; ctx.globalAlpha = alpha * 0.28; ctx.fill();
+      ctx.strokeStyle = ef.color; ctx.globalAlpha = alpha * 0.9; ctx.lineWidth = 3.5; ctx.stroke();
+      ctx.globalAlpha = 1;
     } else if (ef.kind === 'bolt') {
       ctx.strokeStyle = 'rgba(170,220,255,' + alpha + ')'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(ef.x1, ef.y1);
@@ -1491,7 +2279,8 @@ function render() {
     ctx.fillStyle = '#e0524d'; ctx.fillRect(bx, 26, bw * clamp(G.bossRef.hp / G.bossRef.maxHp, 0, 1), 9);
     ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('CHÚA TỂ GOBLIN — WAVE ' + G.wave, W / 2, 20);
+    ctx.fillText(String(G.bossRef.name || 'BOSS').toUpperCase() +
+      (G.mode === 'hunt' ? ' — KHU VỰC ' + G.hunt.zone + '/3' : ' — WAVE ' + G.wave), W / 2, 20);
   }
 }
 function drawCastle(c) {
@@ -1564,36 +2353,106 @@ function drawTower(t) {
 }
 function drawPlayer(p) {
   const bob = p.moving ? Math.abs(Math.sin(p.walkPhase)) * 3.5 : Math.sin(performance.now() / 420) * 1.2;
+  const skin = G.skinVisual || SKIN_VISUALS.skin_default;
   ellipse(p.x, p.y + 17, 17, 6, 'rgba(0,0,0,.3)');
+  // Hào quang skin đặc biệt
+  if (skin.ornament === 'aura' || skin.ornament === 'dragon') {
+    const pulse = 30 + Math.sin(performance.now() / 260) * 4;
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, pulse, pulse * 0.82, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = skin.accent; ctx.globalAlpha = 0.5; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  // Cánh (skin lửa/rồng)
+  if (skin.ornament === 'wings' || skin.ornament === 'dragon') {
+    const flap = Math.sin(performance.now() / 180) * 5;
+    ctx.fillStyle = skin.cape;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(p.x + side * 8, p.y - 12 - bob);
+      ctx.quadraticCurveTo(p.x + side * 34, p.y - 30 - bob - flap, p.x + side * 38, p.y - 4 - bob);
+      ctx.quadraticCurveTo(p.x + side * 24, p.y - 8 - bob, p.x + side * 26, p.y + 8 - bob);
+      ctx.quadraticCurveTo(p.x + side * 14, p.y + 2 - bob, p.x + side * 8, p.y + 8 - bob);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = skin.accent; ctx.lineWidth = 1.6; ctx.stroke();
+    }
+  }
   // Chân
   ctx.strokeStyle = '#33383f'; ctx.lineWidth = 6; ctx.lineCap = 'round';
   const legSwing = p.moving ? Math.sin(p.walkPhase) * 7 : 0;
   ctx.beginPath(); ctx.moveTo(p.x - 5, p.y + 8); ctx.lineTo(p.x - 6 + legSwing, p.y + 17); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(p.x + 5, p.y + 8); ctx.lineTo(p.x + 6 - legSwing, p.y + 17); ctx.stroke();
   // Áo choàng + thân giáp (màu skin)
-  ctx.fillStyle = p.color;
+  ctx.fillStyle = skin.cape;
   ctx.beginPath();
-  ctx.moveTo(p.x - 13, p.y + 14 - bob); ctx.lineTo(p.x, p.y - 14 - bob); ctx.lineTo(p.x + 13, p.y + 14 - bob);
+  ctx.moveTo(p.x - 14, p.y + 15 - bob); ctx.lineTo(p.x, p.y - 14 - bob); ctx.lineTo(p.x + 14, p.y + 15 - bob);
   ctx.closePath(); ctx.fill();
-  circle(p.x, p.y - 4 - bob, 12.5, p.hurtFlash > 0 ? '#e0524d' : p.color);
+  circle(p.x, p.y - 4 - bob, 12.5, p.hurtFlash > 0 ? '#e0524d' : skin.body);
   ctx.fillStyle = 'rgba(255,255,255,.28)';
   ctx.beginPath(); ctx.roundRect(p.x - 7, p.y - 10 - bob, 14, 12, 5); ctx.fill();
-  ctx.fillStyle = '#e8b93e'; ctx.fillRect(p.x - 8, p.y + 4 - bob, 16, 4);
-  // Đầu + mũ giáp + chùm lông
+  ctx.fillStyle = skin.accent; ctx.fillRect(p.x - 8, p.y + 4 - bob, 16, 4);
+  // Đầu
   circle(p.x, p.y - 19 - bob, 9.5, '#e8c39a');
-  ctx.fillStyle = '#c7ccd4';
-  ctx.beginPath(); ctx.arc(p.x, p.y - 20 - bob, 10, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
-  ctx.fillRect(p.x - 10, p.y - 21 - bob, 20, 3.5);
-  ctx.strokeStyle = '#e0524d'; ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.moveTo(p.x, p.y - 30 - bob);
-  ctx.quadraticCurveTo(p.x - 9, p.y - 36 - bob, p.x - 13, p.y - 28 - bob); ctx.stroke();
-  // Cung hướng theo mục tiêu
+  // Trang trí đầu theo skin
+  if (skin.ornament === 'crown' || skin.ornament === 'dragon') {
+    ctx.fillStyle = '#e8b93e';
+    ctx.beginPath();
+    ctx.moveTo(p.x - 9, p.y - 26 - bob); ctx.lineTo(p.x - 9, p.y - 35 - bob);
+    ctx.lineTo(p.x - 4, p.y - 29 - bob); ctx.lineTo(p.x, p.y - 37 - bob);
+    ctx.lineTo(p.x + 4, p.y - 29 - bob); ctx.lineTo(p.x + 9, p.y - 35 - bob);
+    ctx.lineTo(p.x + 9, p.y - 26 - bob); ctx.closePath(); ctx.fill();
+    circle(p.x, p.y - 29 - bob, 2.2, '#e0524d');
+  } else if (skin.ornament === 'horns') {
+    ctx.strokeStyle = '#171a21'; ctx.lineWidth = 4.5;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(p.x + side * 7, p.y - 25 - bob);
+      ctx.quadraticCurveTo(p.x + side * 15, p.y - 34 - bob, p.x + side * 13, p.y - 42 - bob);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#3b3f4a';
+    ctx.beginPath(); ctx.arc(p.x, p.y - 20 - bob, 10, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+  } else if (skin.ornament === 'halo') {
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y - 34 - bob + Math.sin(performance.now() / 300) * 1.6, 10, 3.6, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = skin.accent; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.fillStyle = skin.body;
+    ctx.beginPath(); ctx.arc(p.x, p.y - 20 - bob, 10, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+  } else {
+    ctx.fillStyle = '#c7ccd4';
+    ctx.beginPath(); ctx.arc(p.x, p.y - 20 - bob, 10, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+    ctx.fillRect(p.x - 10, p.y - 21 - bob, 20, 3.5);
+    ctx.strokeStyle = skin.accent; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y - 30 - bob);
+    ctx.quadraticCurveTo(p.x - 9, p.y - 36 - bob, p.x - 13, p.y - 28 - bob); ctx.stroke();
+  }
+  // Vũ khí cầm tay theo loại đang trang bị, hướng về mục tiêu
   ctx.save(); ctx.translate(p.x, p.y - 6 - bob); ctx.rotate(p.angle);
-  ctx.strokeStyle = '#6b4a21'; ctx.lineWidth = 3.6;
-  ctx.beginPath(); ctx.arc(13, 0, 15, -1.2, 1.2); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1.3;
-  const bx = 13 + Math.cos(1.2) * 15, by = Math.sin(1.2) * 15;
-  ctx.beginPath(); ctx.moveTo(bx, -by); ctx.lineTo(9, 0); ctx.lineTo(bx, by); ctx.stroke();
+  if (G.weaponType === 'sword') {
+    const swing = p.fireTimer > p.fireInterval - 0.18
+      ? -0.9 + (1 - (p.fireTimer - (p.fireInterval - 0.18)) / 0.18) * 1.7 : 0.45;
+    ctx.rotate(swing);
+    ctx.strokeStyle = '#5a4023'; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(15, 0); ctx.stroke();
+    ctx.strokeStyle = skin.accent; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(15, -6); ctx.lineTo(15, 6); ctx.stroke();
+    ctx.fillStyle = G.effect ? G.effect.color : '#dfe9f5';
+    ctx.beginPath();
+    ctx.moveTo(15, -2.6); ctx.lineTo(42, -1.2); ctx.lineTo(48, 0); ctx.lineTo(42, 1.2); ctx.lineTo(15, 2.6);
+    ctx.closePath(); ctx.fill();
+  } else if (G.weaponType === 'staff') {
+    ctx.strokeStyle = '#5a4023'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(4, 12); ctx.lineTo(22, -16); ctx.stroke();
+    const orbColor = G.effect ? G.effect.color : '#a678e8';
+    circle(24, -19, 9, orbColor + '55');
+    circle(24, -19, 6, orbColor);
+    circle(22, -21, 2.2, G.effect ? G.effect.trail : '#e9d5ff');
+  } else {
+    ctx.strokeStyle = '#6b4a21'; ctx.lineWidth = 3.6;
+    ctx.beginPath(); ctx.arc(13, 0, 15, -1.2, 1.2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1.3;
+    const bx = 13 + Math.cos(1.2) * 15, by = Math.sin(1.2) * 15;
+    ctx.beginPath(); ctx.moveTo(bx, -by); ctx.lineTo(9, 0); ctx.lineTo(bx, by); ctx.stroke();
+  }
   ctx.restore();
   if (p.hp < p.maxHp) hpBar(p.x, p.y - 42 - bob, 44, p.hp / p.maxHp, '#6fbf5a');
 }
@@ -1601,6 +2460,23 @@ function drawEnemy(e) {
   const bob = Math.abs(Math.sin(e.walkPhase)) * 2.6;
   const flash = e.flash > 0;
   ellipse(e.x, e.y + e.r * 0.92, e.r * 0.95, e.r * 0.34, 'rgba(0,0,0,.3)');
+  if (e.tint) {
+    ctx.beginPath(); ctx.ellipse(e.x, e.y, e.r * 1.08, e.r * 0.95, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = e.tint; ctx.globalAlpha = 0.4; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  if (e.slowTimer > 0) {
+    ctx.beginPath(); ctx.ellipse(e.x, e.y, e.r * 1.15, e.r, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = '#bdeaff'; ctx.globalAlpha = 0.85; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  if (e.chargeState === 'telegraph') {
+    const ang = Math.atan2(G.player.y - e.y, G.player.x - e.x);
+    ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(ang);
+    ctx.fillStyle = 'rgba(224,82,77,.22)';
+    ctx.fillRect(0, -e.r * 0.7, 260, e.r * 1.4);
+    ctx.restore();
+  }
   ctx.save(); ctx.translate(e.x, e.y - bob);
   if (e.type === 'goblin') {
     ctx.fillStyle = flash ? '#fff' : '#5da244';
@@ -1734,26 +2610,62 @@ function updateHUD() {
   const p = G.player;
   setBar('hudHpFill', p.hp / p.maxHp);
   setHud('hudHpText', Math.ceil(p.hp) + ' / ' + Math.round(p.maxHp));
-  setBar('hudCastleFill', G.castle.hp / G.castle.maxHp);
-  setHud('hudCastleText', Math.ceil(G.castle.hp) + ' / ' + Math.round(G.castle.maxHp));
+  if (G.mode === 'hunt') {
+    setHud('hudCastleLabel', G.bossRef ? 'Máu boss' : 'Khu vực');
+    if (G.bossRef && !G.bossRef.dead) {
+      setBar('hudCastleFill', G.bossRef.hp / G.bossRef.maxHp);
+      setHud('hudCastleText', Math.ceil(G.bossRef.hp) + ' / ' + Math.round(G.bossRef.maxHp));
+    } else {
+      setBar('hudCastleFill', (G.hunt.zone || 0) / 3);
+      setHud('hudCastleText', 'Khu ' + (G.hunt.zone || '—') + ' / 3' + (G.hunt.gateOpen ? ' · cổng mở' : ''));
+    }
+    setHud('hudWaveLabel', 'Khu vực');
+    setHud('hudWave', G.hunt.zone ? G.hunt.zone + ' / 3' : '—');
+  } else {
+    setHud('hudCastleLabel', 'Máu thành');
+    setBar('hudCastleFill', G.castle.hp / G.castle.maxHp);
+    setHud('hudCastleText', Math.ceil(G.castle.hp) + ' / ' + Math.round(G.castle.maxHp));
+    setHud('hudWaveLabel', 'Wave');
+    setHud('hudWave', G.wave ? String(G.wave) + (G.endless ? ' (endless)' : ' / 10') : '—');
+  }
   setBar('hudXpFill', p.xp / p.xpNext);
   setHud('hudLevelLabel', 'Cấp ' + p.level);
   setHud('hudXpText', Math.floor(p.xp) + ' / ' + p.xpNext + ' XP');
-  setHud('hudWave', G.wave ? String(G.wave) + (G.endless ? ' (endless)' : ' / 10') : '—');
   setHud('hudEnemies', String(G.enemies.length + G.spawnQueue.length));
   setHud('hudGold', fmtNum(p.gold));
   setHud('hudTime', fmtTime(G.time));
   setHud('hudScore', fmtNum(G.score));
+  setHud('hudMapDiff', (G.map ? G.map.name : '—') + ' · ' + (G.diff ? G.diff.name : ''));
+  const potionBtn = $('btnPotion');
+  if (potionBtn) {
+    const total = (G.potions || []).reduce((sum, x) => sum + x.count, 0);
+    potionBtn.textContent = 'Bình máu (Q)' + (total ? ' x' + total : '');
+    potionBtn.disabled = G.state !== 'playing' || total <= 0;
+  }
 }
 function updateRunSummary() {
   const box = $('runSummary');
-  if (!G.wave) { box.textContent = 'Chưa bắt đầu ván nào.'; return; }
-  const skills = SKILLS.filter((s) => G.skillLevels[s.id] > 0)
-    .map((s) => s.name + ' Lv' + G.skillLevels[s.id]).join(' · ');
-  box.innerHTML = 'Wave <strong>' + G.wave + '</strong> · Hạ <strong>' + G.kills + '</strong> quái · Boss <strong>' +
-    G.bossKills + '</strong><br>Tháp: <strong>' + G.towers.length + '</strong> · Vàng kiếm: <span class="gold-text">' +
-    fmtNum(G.goldEarned) + '</span><br>Sát thương ' + Math.round(G.player.damage) + ' · ' +
-    G.player.projectiles + ' tên/loạt · Chí mạng ' + Math.round(G.player.critChance * 100) + '%' +
+  const weaponLine = 'Vũ khí: <strong>' + WEAPON_INFO[G.weaponType || 'bow'].name + '</strong>' +
+    (G.effect ? ' · Hiệu ứng <strong style="color:' + G.effect.color + '">' + G.effect.name + '</strong>' : '') +
+    '<br>' + esc(G.map ? G.map.name : '') + ' · ' + esc(G.diff ? G.diff.name : '') +
+    (G.mode === 'hunt' ? ' · Săn Boss' : ' · Thủ thành');
+  if (!G.wave && !(G.hunt && G.hunt.zone)) {
+    box.innerHTML = weaponLine + '<br><span class="muted">Chưa bắt đầu ván nào.</span>';
+    return;
+  }
+  const skills = SKILLS.filter((sk) => G.skillLevels[sk.id] > 0)
+    .map((sk) => sk.name + ' Lv' + G.skillLevels[sk.id]).join(' · ');
+  box.innerHTML = weaponLine + '<br>' +
+    (G.mode === 'hunt'
+      ? 'Khu vực <strong>' + G.hunt.zone + '/3</strong> · Boss đã hạ <strong>' + G.bossKills + '</strong>'
+      : 'Wave <strong>' + G.wave + '</strong> · Boss <strong>' + G.bossKills + '</strong> · Tháp <strong>' + G.towers.length + '</strong>') +
+    ' · Hạ <strong>' + G.kills + '</strong> quái<br>Vàng kiếm: <span class="gold-text">' +
+    fmtNum(G.goldEarned) + '</span>' +
+    (G.gemsCollected ? ' · Kim cương nhặt: <span class="gem-text">◆ ' + G.gemsCollected + '</span>' : '') +
+    (G.lootCollected.length ? '<br>Đồ đã nhặt: ' + esc(G.lootCollected.join(', ')) : '') +
+    '<br>Sát thương ' + Math.round(G.player.damage) + ' · ' +
+    (G.weaponType === 'sword' ? 'chém vòng cung' : G.player.projectiles + ' đạn/loạt') +
+    ' · Chí mạng ' + Math.round(G.player.critChance * 100) + '%' +
     (skills ? '<br><span class="muted">Kỹ năng: ' + esc(skills) + '</span>' : '');
 }
 function syncControls() {
@@ -1762,7 +2674,8 @@ function syncControls() {
   $('btnStartBar').textContent = s === 'menu' ? 'Bắt đầu' : 'Ván mới';
   $('btnPause').disabled = !(s === 'playing' || s === 'paused');
   $('btnPause').textContent = s === 'paused' ? 'Tiếp tục (P)' : 'Tạm dừng (P)';
-  $('btnBuild').disabled = s !== 'playing';
+  $('btnBuild').disabled = s !== 'playing' || G.mode === 'hunt';
+  $('btnBuild').classList.toggle('hidden', G.mode === 'hunt');
   $('btnRestart').disabled = s === 'menu';
 }
 function updateBuildUI() {
@@ -1771,30 +2684,66 @@ function updateBuildUI() {
   $('canvasWrap').classList.toggle('building', !!G.buildMode);
   $('controlsHint').textContent = G.buildMode
     ? 'Chế độ xây: click chỗ trống để đặt tháp (' + towerCost() + ' vàng), click tháp có sẵn để nâng cấp. B/Esc để thoát.'
-    : 'Mẹo: đứng gần quái để hút XP/vàng, nhưng đừng để quái vây lâu đài.';
+    : G.mode === 'hunt'
+      ? 'Săn Boss: diệt quái gọi boss khu vực, hạ boss nhặt đồ rồi qua cổng phát sáng. Q dùng bình máu.'
+      : 'Mẹo: đứng gần quái để hút XP/vàng, nhưng đừng để quái vây lâu đài. Q dùng bình máu.';
   syncControls();
 }
 function setBuildMode(on) {
-  G.buildMode = !!on && G.state === 'playing';
+  G.buildMode = !!on && G.state === 'playing' && G.mode !== 'hunt';
   updateBuildUI();
+}
+function usePotion() {
+  if (G.state !== 'playing') return;
+  const potion = (G.potions || []).find((x) => x.count > 0);
+  if (!potion) { toast('Bạn không còn bình máu nào. Mua ở Cửa hàng → Trang bị & vật phẩm.', 'error'); sfx.error(); return; }
+  const p = G.player;
+  if (p.hp >= p.maxHp) { toast('Máu đang đầy.'); return; }
+  potion.count--;
+  const heal = Math.round(p.maxHp * potion.healPct / 100);
+  p.hp = clamp(p.hp + heal, 0, p.maxHp);
+  if (potion.id === 'potion_elixir') p.speedBoostUntil = performance.now() + 8000;
+  addFloater(p.x, p.y - 36, '+' + heal + ' máu', '#a5e392', 16);
+  burst(p.x, p.y - 10, '#a5e392', 14, 110);
+  sfx.pickup();
+  updateHUD();
+  // Đồng bộ trừ túi đồ phía server (khách dùng bình thử thì bỏ qua).
+  if (currentUser && !potion.guest) {
+    api('/api/inventory/consume', { method: 'POST', body: { item_id: potion.id } })
+      .then((data) => {
+        if (data.profile && currentUser) { currentUser.profile = data.profile; renderAuthArea(); }
+      })
+      .catch((e) => toast('Đồng bộ bình máu thất bại: ' + e.message, 'error'));
+  }
 }
 async function startRun() {
   ensureAudio();
   if (G.won && !G.submitted && currentUser) await submitRunOnce();
   const btn = $('btnStart');
   btn.disabled = true; btn.textContent = 'Đang tải cấu hình…';
-  await loadConfig();               // cấu hình mới nhất áp dụng khi bắt đầu ván
+  await Promise.allSettled([loadConfig(), loadMaps()]);
+  // Map đã chọn bị khóa (vừa đăng nhập) -> quay về map đầu tiên.
+  if (currentUser && selectedMap() && !selectedMap().unlocked) {
+    selection.mapId = mapsCatalog[0].id;
+    saveSelection();
+    renderSelection();
+  }
   resetRun();
   $('startOverlay').classList.add('hidden');
   $('endOverlay').classList.add('hidden');
   $('pauseOverlay').classList.add('hidden');
   $('levelUpOverlay').classList.add('hidden');
   G.state = 'playing';
-  G.intermission = 2.6;
-  startWave(1);
+  if (G.mode === 'hunt') {
+    startHuntZone(1);
+    toast('Săn Boss tại ' + G.map.name + ' — diệt quái để gọi boss khu vực 1!');
+  } else {
+    G.intermission = 2.6;
+    startWave(1);
+    toast('Wave 1 bắt đầu! Nhấn B để xây tháp khi đủ ' + towerCost() + ' vàng.');
+  }
   syncControls(); updateHUD(); updateRunSummary();
   btn.disabled = false; btn.textContent = 'Bắt đầu ván';
-  toast('Wave 1 bắt đầu! Nhấn B để xây tháp khi đủ ' + towerCost() + ' vàng.');
 }
 function pauseGame() {
   if (G.state !== 'playing') return;
@@ -1864,9 +2813,15 @@ function fillEndOverlay(title, subtitle) {
   $('endSubtitle').textContent = subtitle;
   const stat = (num, name) => '<div class="stat-box"><span class="stat-num">' + esc(num) + '</span><span class="stat-name">' + esc(name) + '</span></div>';
   $('endStats').innerHTML =
-    stat(fmtNum(G.score), 'Điểm') + stat(G.wave, 'Wave đạt') + stat(fmtNum(G.kills), 'Quái đã hạ') +
+    stat(fmtNum(G.score), 'Điểm') +
+    stat(G.mode === 'hunt' ? (G.hunt.zone + '/3') : G.wave, G.mode === 'hunt' ? 'Khu vực đạt' : 'Wave đạt') +
+    stat(fmtNum(G.kills), 'Quái đã hạ') +
     stat(G.bossKills, 'Boss đã hạ') + stat(fmtNum(G.goldEarned), 'Vàng kiếm') +
-    stat(G.towersBuilt, 'Tháp đã xây') + stat(fmtTime(G.time), 'Thời gian') + stat(G.player.level, 'Cấp tướng');
+    stat(G.mode === 'hunt' ? ('◆ ' + G.gemsCollected) : G.towersBuilt, G.mode === 'hunt' ? 'Kim cương nhặt' : 'Tháp đã xây') +
+    stat(fmtTime(G.time), 'Thời gian') + stat(G.player.level, 'Cấp tướng');
+  $('endLoot').innerHTML = G.lootCollected.length
+    ? G.lootCollected.map((name) => '<span class="loot-item rarity-border-epic">' + esc(name) + ' (đã nhặt)</span>').join('')
+    : '';
   $('endOverlay').classList.remove('hidden');
   updateHUD(); updateRunSummary(); syncControls();
 }
@@ -1881,6 +2836,13 @@ function victory() {
     : 'Bạn chơi với tư cách khách nên kết quả không được lưu. Đăng nhập ở ván sau để nhận thưởng!';
   fillEndOverlay('Chiến thắng!', 'Vương quốc đã an toàn sau wave 10. Hiệp sĩ huyền thoại là bạn!');
 }
+function huntVictory() {
+  if (G.state === 'over') return;
+  G.won = true; G.wonShown = true;
+  sfx.victory();
+  burst(G.player.x, G.player.y - 40, '#ffd94d', 60, 260);
+  gameOver(true, 'Đã tiêu diệt ' + G.map.boss_name + ' và phá đảo ' + G.map.name + '!');
+}
 function gameOver(won, subtitle) {
   if (G.state === 'over') return;
   G.state = 'over';
@@ -1889,7 +2851,10 @@ function gameOver(won, subtitle) {
   $('btnEndless').classList.add('hidden');
   sfx.defeat();
   $('endRewards').textContent = currentUser ? 'Đang lưu kết quả…' : 'Bạn chơi với tư cách khách nên kết quả không được lưu.';
-  fillEndOverlay(G.won ? 'Endless kết thúc' : 'Thất thủ', subtitle);
+  fillEndOverlay(
+    G.mode === 'hunt' ? (G.won ? 'Phá đảo săn boss!' : 'Săn boss thất bại')
+      : (G.won ? 'Endless kết thúc' : 'Thất thủ'),
+    subtitle);
   if (currentUser) submitRunOnce();
 }
 async function submitRunOnce() {
@@ -1904,9 +2869,13 @@ async function submitRunOnce() {
     kills: G.kills,
     duration_seconds: Math.round(G.time),
     gold_earned: Math.round(G.goldEarned),
-    towers_built: G.towersBuilt,
+    towers_built: G.mode === 'hunt' ? 0 : G.towersBuilt,
     boss_kills: G.bossKills,
     won: !!G.won,
+    mode: G.mode,
+    map_id: G.map ? G.map.id : 'royal_meadow',
+    difficulty: G.diff ? G.diff.id : 'normal',
+    zones_cleared: G.mode === 'hunt' ? G.bossKills : 0,
   };
   try {
     const data = await api('/api/runs', { method: 'POST', body: payload });
@@ -1915,8 +2884,20 @@ async function submitRunOnce() {
     const ach = (r.achievements_unlocked || []).map(achievementLabel);
     $('endRewards').textContent =
       'Thưởng: +' + fmtNum(r.bank_gold) + ' vàng ngân hàng · +' + fmtNum(r.xp) + ' XP tài khoản (cấp ' + fmtNum(r.level) + ')' +
+      (r.gems ? ' · +◆ ' + fmtNum(r.gems) + ' kim cương' : '') +
       (ach.length ? ' · Mở khóa thành tựu: ' + ach.join(', ') : '') +
       (data.duplicate ? ' (kết quả đã được ghi nhận trước đó)' : '');
+    const loot = r.loot || [];
+    if (loot.length) {
+      $('endLoot').innerHTML = '<span class="muted small" style="width:100%">Đồ rơi đã vào túi đồ:</span>' +
+        loot.map((entry) => {
+          const label = entry.kind === 'gold' ? '+' + fmtNum(entry.amount) + ' vàng'
+            : entry.kind === 'gems' ? '+◆ ' + fmtNum(entry.amount) + ' kim cương'
+            : entry.name + (entry.weapon_type ? ' (' + WEAPON_INFO[entry.weapon_type].name + ')' : '');
+          return '<span class="loot-item rarity-border-' + esc(entry.rarity || 'common') + '">' +
+            '<span class="rarity-' + esc(entry.rarity || 'common') + '">' + esc(label) + '</span></span>';
+        }).join('');
+    }
     toast('Đã lưu kết quả ván đấu!', 'success');
   } catch (e) {
     G.submitted = false;   // cho phép thử lại khi bấm chơi ván mới / đóng
@@ -2013,7 +2994,8 @@ window.addEventListener('keydown', (ev) => {
   keys.add(key);
   if (G.state === 'levelup' && ['1', '2', '3'].includes(key)) { chooseSkill(Number(key) - 1); return; }
   if (key === 'p') togglePause();
-  else if (key === 'b' && G.state === 'playing') setBuildMode(!G.buildMode);
+  else if ((key === 'q' || key === 'e') && G.state === 'playing') usePotion();
+  else if (key === 'b' && G.state === 'playing' && G.mode !== 'hunt') setBuildMode(!G.buildMode);
   else if (key === 'escape') {
     if (G.buildMode) setBuildMode(false);
     else if (!$('authModal').classList.contains('hidden')) closeAuth();
@@ -2075,6 +3057,13 @@ function bindUI() {
   $('btnRestart').onclick = startRun;
   $('btnRestartPaused').onclick = startRun;
   $('btnBuild').onclick = () => { ensureAudio(); setBuildMode(!G.buildMode); };
+  $('btnPotion').onclick = () => { ensureAudio(); usePotion(); };
+  document.querySelectorAll('#modeTabs [data-mode]').forEach((b) => {
+    b.onclick = () => { selection.mode = b.dataset.mode; saveSelection(); renderSelection(); };
+  });
+  document.querySelectorAll('#guestWeaponTabs [data-weapon]').forEach((b) => {
+    b.onclick = () => { selection.guestWeapon = b.dataset.weapon; saveSelection(); renderSelection(); };
+  });
   $('btnSound').onclick = () => {
     muted = !muted;
     localStorage.setItem('ks_muted', muted ? '1' : '0');
@@ -2103,6 +3092,7 @@ function bindUI() {
   syncControls();
   requestAnimationFrame(loop);
   await Promise.allSettled([loadConfig(), loadAnnouncements(), refreshMe()]);
+  await loadMaps();
   if (G.state === 'menu') resetRun();   // áp skin/nâng cấp sau khi biết tài khoản
   syncControls();
 })();

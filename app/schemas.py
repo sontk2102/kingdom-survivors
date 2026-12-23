@@ -71,9 +71,53 @@ class RunSubmitRequest(BaseModel):
     towers_built: int = Field(ge=0, le=500)
     boss_kills: int = Field(ge=0, le=200)
     won: bool = False
+    # Mở rộng map/độ khó/săn boss — client cũ không gửi vẫn chạy mặc định.
+    mode: str = "defense"  # defense | hunt
+    map_id: str = "royal_meadow"
+    difficulty: str = "normal"  # easy|normal|hard|nightmare|hell
+    zones_cleared: int = Field(default=0, ge=0, le=3)
+
+    @field_validator("mode")
+    @classmethod
+    def check_mode(cls, v: str) -> str:
+        if v not in ("defense", "hunt"):
+            raise ValueError("mode phải là defense hoặc hunt")
+        return v
+
+    @field_validator("difficulty")
+    @classmethod
+    def check_difficulty(cls, v: str) -> str:
+        if v not in ("easy", "normal", "hard", "nightmare", "hell"):
+            raise ValueError("difficulty không hợp lệ")
+        return v
+
+    @field_validator("map_id")
+    @classmethod
+    def check_map(cls, v: str) -> str:
+        v = v.strip()
+        if not v or len(v) > 64:
+            raise ValueError("map_id không hợp lệ")
+        return v
 
 
 class PurchaseRequest(BaseModel):
+    item_id: str = Field(min_length=1, max_length=64)
+
+
+class TopUpRequest(BaseModel):
+    package_id: str = Field(min_length=1, max_length=64)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class EquipRequest(BaseModel):
+    item_id: str = Field(min_length=1, max_length=64)
+
+
+class UnequipRequest(BaseModel):
+    slot: str = Field(min_length=1, max_length=32)
+
+
+class ConsumeRequest(BaseModel):
     item_id: str = Field(min_length=1, max_length=64)
 
 

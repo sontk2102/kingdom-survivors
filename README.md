@@ -1,9 +1,48 @@
 # Kingdom Survivors — Full Online
 
-Game thủ thành sinh tồn chơi trên web: điều khiển hiệp sĩ (WASD), tự bắn,
-lên cấp chọn kỹ năng, xây/nâng tháp, đánh boss theo wave. Bản full online có
-tài khoản, bảng xếp hạng, cửa hàng nâng cấp/skin, nhiệm vụ ngày, thông báo
-và màn hình quản trị (admin).
+Game thủ thành sinh tồn chơi trên web: điều khiển hiệp sĩ (WASD), vũ khí tự
+tấn công, lên cấp chọn kỹ năng, xây/nâng tháp, đánh boss theo wave — hoặc
+vào chế độ **Săn Boss** qua 3 khu vực của từng bản đồ để nhặt đồ rơi. Bản
+full online có tài khoản, bảng xếp hạng, cửa hàng (nâng cấp/skin/hiệu ứng
+bắn/trang bị), ví kim cương nạp giả lập, nhiệm vụ ngày, thông báo và màn
+hình quản trị (admin).
+
+## Tính năng chơi
+
+- **2 chế độ**: Thủ thành (bảo vệ lâu đài 10 wave, xây tháp phím B, endless
+  sau khi thắng) và Săn Boss (3 khu vực nối bằng cổng khóa: diệt 2 đợt quái
+  để gọi boss khu vực, hạ boss nhặt đồ rơi trên mặt đất và qua cổng; boss
+  khu cuối chết là phá đảo; boss săn boss có đòn lao tới, bắn vòng đạn, gọi
+  viện binh).
+- **5 bản đồ** có theme/quái/boss riêng: Đồng Cỏ Hoàng Gia, Rừng Độc, Sa
+  Mạc Cát Vàng, Băng Giá Vĩnh Cửu, Núi Lửa Địa Ngục. Mở khóa theo cấp tài
+  khoản hoặc wave kỷ lục (server kiểm tra khi nộp kết quả); khách chơi thử
+  được mọi map nhưng không lưu điểm/đồ.
+- **5 độ khó** chọn trước ván: Dễ/Thường/Khó/Ác mộng/Địa ngục — quái mạnh
+  dần, thưởng vàng/XP/loot nhân hệ số x0.8 → x3.2.
+- **3 loại vũ khí lối đánh khác nhau** (trang bị món nào đánh theo loại đó,
+  chưa có đồ thì mặc định cung; khách chọn vũ khí cơ bản ở màn bắt đầu):
+  - **Kiếm**: cận chiến, tự chém vòng cung trước mặt trúng nhiều quái, sát
+    thương cao, +máu. Skill thêm đòn làm vòng chém rộng/mạnh hơn.
+  - **Cung**: bắn xa, tốc độ bắn nhanh, +chí mạng/+tốc chạy.
+  - **Gậy phép**: cầu phép chậm, sát thương lớn, **nổ lan (AoE)** giảm dần
+    theo khoảng cách.
+  Mỗi loại có 4 món theo độ hiếm Thường/Hiếm/Sử thi/Huyền thoại, mua trong
+  shop hoặc rơi từ boss; giáp + bùa cộng chỉ số thật (sát thương/máu/chí
+  mạng/tốc chạy/vàng/nổ lan).
+- **8 skin** ngoại hình riêng (vương miện, sừng quỷ, cánh, hào quang, vòng
+  thánh...) kèm **hiệu ứng bắn riêng**; **6 hiệu ứng bắn độc lập** (Lửa thiêu
+  đốt, Băng làm chậm, Sét nảy lan, Độc ăn mòn, Hư không +20% sát thương,
+  Cầu vồng +10% vàng) áp dụng cho vệt chém kiếm/mũi tên/cầu phép. Hiệu ứng
+  đã chọn ghi đè hiệu ứng của skin; bấm lại để tắt.
+- **Đồ rơi (loot) phía server**: săn boss mỗi boss cho lượt quay đồ + vàng,
+  thắng map chắc chắn rơi trang bị; độ hiếm tăng theo tier map + độ khó.
+  Seed theo idempotency key nên gửi trùng kết quả không nhân đôi đồ.
+  Bình máu dùng phím Q (server trừ túi đồ qua API consume).
+- **Kim cương + nạp giả lập**: gói 10k/20k/50k/100k/200k VND hiển thị đổi
+  kim cương kèm thưởng. ⚠️ **Đây là nạp GIẢ LẬP (demo): không có cổng thanh
+  toán, không thu tiền thật** — giao dịch ghi `simulated: true`, idempotent
+  theo `idempotency_key`.
 
 ## Kiến trúc
 
@@ -61,8 +100,13 @@ Dockerfile / render.yaml / docker-compose.yml
 | `audit_logs` | id, admin_id (FK, SET NULL khi xóa), admin_username, action, target_type, target_id, `details` **JSONB**, created_at |
 
 `save_data` chứa: `upgrades` (vitality/power/fortune/swiftness),
-`owned_skins`, `selected_skin`, `achievements`, và trạng thái daily/quest
-(ngày UTC, streak, tiến độ + đã nhận thưởng hay chưa).
+`owned_skins`, `selected_skin`, `achievements`, trạng thái daily/quest
+(ngày UTC, streak, tiến độ + đã nhận thưởng hay chưa) và các khóa mở rộng
+`gems`, `wallet_transactions` (tối đa 50), `owned_effects`,
+`selected_effect`, `inventory` (item_id → số lượng), `equipment`
+(weapon/armor/charm), `map_progress`. Mọi khóa mới đều nằm trong JSONB nên
+**không cần migration**: profile cũ thiếu khóa sẽ được `ensure_save_data`
+bổ sung mặc định và chuẩn hóa (lọc id lạ, số âm) khi đọc.
 
 ## API
 
@@ -81,9 +125,16 @@ Mọi API trả JSON; lỗi dạng `{"detail": "..."}`. API cần đăng nhập 
 | PATCH | `/api/profile` | `{display_name?,avatar_color?}` → user |
 | GET | `/api/profile/history?limit=20` | `{runs:[...]}` |
 | GET | `/api/leaderboard?metric=score\|wave\|kills&q=&limit=50` | `{entries:[...], me:{...}\|null}` |
-| POST | `/api/runs` | nộp kết quả trận → `{run,rewards,profile,duplicate}` |
-| GET | `/api/shop` | `{bank_gold,upgrades,owned_skins,selected_skin,catalog}` |
-| POST | `/api/shop/purchase` | `{item_id}` → `{shop,profile}` (mua skin đã có = chọn skin) |
+| POST | `/api/runs` | nộp kết quả trận → `{run,mode,map_id,difficulty,rewards:{bank_gold,xp,gems,loot,...},profile,duplicate}`. Body mở rộng `mode` (`defense`/`hunt`), `map_id`, `difficulty`, `zones_cleared` — client cũ không gửi vẫn chạy mặc định thủ thành/map đầu/thường. Server kiểm tra map đã mở khóa, validate theo mode, quay loot và cộng vào túi đồ |
+| GET | `/api/maps` | `{maps:[{id,name,theme,monsters,boss_name,zones,recommended_level,unlock_*,unlocked,progress}], difficulties:[...]}` (khách xem được, `unlocked` theo tài khoản nếu có token) |
+| GET | `/api/shop` | `{bank_gold,gems,upgrades,owned_skins,selected_skin,owned_effects,selected_effect,inventory,equipment,equipment_stats,weapon_type,catalog}` — catalog gồm nâng cấp/skin/hiệu ứng/trang bị (có `weapon_type`/`slot`/`rarity`/`stats`)/tiêu hao, mỗi món có `currency` gold/gems |
+| POST | `/api/shop/purchase` | `{item_id}` → `{shop,profile}`. Skin/hiệu ứng đã có = chọn (hiệu ứng chọn lại = tắt); trang bị/tiêu hao vào túi đồ, trang bị mua lần đầu tự mặc |
+| GET | `/api/wallet` | `{gems,bank_gold,simulated:true,note,packages,transactions}` |
+| POST | `/api/wallet/topup` | `{package_id,idempotency_key}` nạp kim cương **giả lập** → `{wallet,profile,transaction,duplicate}`; gửi trùng key không cộng lần hai |
+| GET | `/api/inventory` | `{inventory,items,equipment,equipment_stats,weapon_type,gems,bank_gold}` |
+| POST | `/api/inventory/equip` | `{item_id}` trang bị (validate sở hữu + slot + weapon_type) |
+| POST | `/api/inventory/unequip` | `{slot}` tháo trang bị |
+| POST | `/api/inventory/consume` | `{item_id}` dùng vật phẩm tiêu hao (bình máu), trừ túi đồ |
 | GET | `/api/daily` | `{can_claim,streak,quests:[...]}` |
 | POST | `/api/daily/claim` | nhận thưởng đăng nhập ngày |
 | POST | `/api/quests/{quest_id}/claim` | nhận thưởng nhiệm vụ (`daily_kills` 100, `daily_wave` 5, `daily_towers` 3) |

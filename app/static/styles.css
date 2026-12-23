@@ -225,3 +225,52 @@ td select.mini-input{width:auto}
   .controls-hint{display:none}
   .announcement .ann-date{float:none;display:block}
 }
+
+/* ---------- Mở rộng: chọn map/độ khó, ví, shop tabs, loot ---------- */
+.gem-text{color:#6fd3f2;font-weight:800}
+.selection-panel{padding:.8rem 1rem;margin-bottom:.6rem}
+.selection-row{display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end;margin-bottom:.7rem}
+.selection-group{display:flex;flex-direction:column;gap:.3rem}
+.selection-label{font-size:.68rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:800}
+.selection-weapon-info strong{color:var(--gold);font-size:.92rem;padding:.42rem 0}
+.map-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:.6rem}
+.map-card{font:inherit;text-align:left;cursor:pointer;color:var(--text);border-radius:12px;
+  border:2px solid var(--border-soft);padding:.65rem .75rem;min-height:104px;
+  display:flex;flex-direction:column;gap:.22rem;transition:transform .1s ease,border-color .15s ease}
+.map-card:hover:not(:disabled){transform:translateY(-2px)}
+.map-card.selected{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold-dark),var(--shadow)}
+.map-card:disabled{opacity:.55;cursor:not-allowed}
+.map-card .map-name{font-weight:900;font-size:.98rem}
+.map-card .map-boss{font-size:.8rem;color:#ffb3ae}
+.map-card .map-meta{font-size:.76rem;color:var(--muted);margin-top:auto;line-height:1.45}
+.map-card .map-lock{font-size:.76rem;color:#ffd94d;font-weight:700}
+.hud-map-item{min-width:150px}
+.shop-tabs{display:flex;gap:.4rem;flex-wrap:wrap;margin:.4rem 0 .9rem}
+.shop-tab{font:inherit;font-weight:700;color:var(--muted);background:#171008;border:1px solid var(--border);
+  border-radius:999px;padding:.45rem 1rem;cursor:pointer}
+.shop-tab.active{color:#241703;background:linear-gradient(180deg,#f2cd63,var(--gold));border-color:var(--gold-dark)}
+.effect-swatch{width:44px;height:44px;border-radius:50%;border:3px solid rgba(255,255,255,.3);
+  display:flex;align-items:center;justify-content:center;font-size:1.25rem;font-weight:900;color:#1d1408}
+.rarity-common{color:#cfd6dd}.rarity-rare{color:#5aa7e8}.rarity-epic{color:#c084fc}.rarity-legendary{color:#fbbf24}
+.shop-card.rarity-border-rare{border-color:rgba(90,167,232,.65)}
+.shop-card.rarity-border-epic{border-color:rgba(192,132,252,.7)}
+.shop-card.rarity-border-legendary{border-color:rgba(251,191,36,.85)}
+.item-stats{font-size:.8rem;color:#a5e392;line-height:1.5}
+.wallet-packages{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.9rem}
+.wallet-card{text-align:center}
+.wallet-card .pkg-gems{font-size:1.7rem;font-weight:900;color:#6fd3f2}
+.wallet-card .pkg-price{font-size:1.05rem;font-weight:800;color:var(--gold)}
+.demo-banner{background:rgba(111,211,242,.12);border:1px solid rgba(111,211,242,.55);
+  border-radius:11px;padding:.7rem 1rem;font-weight:700;color:#bdeaff;margin-bottom:1rem}
+.loot-list{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.5rem 0}
+.loot-item{background:#171008;border:1px solid var(--border);border-radius:999px;
+  padding:.32rem .8rem;font-size:.86rem;font-weight:700}
+.loot-item.rarity-border-rare{border-color:#5aa7e8}.loot-item.rarity-border-epic{border-color:#c084fc}
+.loot-item.rarity-border-legendary{border-color:#fbbf24}
+.inv-row{display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;padding:.65rem 0;border-bottom:1px solid var(--border-soft)}
+.inv-row:last-child{border-bottom:0}
+.inv-main{flex:1;min-width:200px}
+@media (max-width:720px){
+  .map-cards{grid-template-columns:repeat(auto-fit,minmax(132px,1fr))}
+  .selection-row{gap:.6rem}
+}

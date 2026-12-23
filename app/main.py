@@ -25,11 +25,15 @@ from .schemas import (
     AnnouncementPatchRequest,
     BanRequest,
     ConfigPutRequest,
+    ConsumeRequest,
+    EquipRequest,
     LoginRequest,
     ProfilePatchRequest,
     PurchaseRequest,
     RegisterRequest,
     RunSubmitRequest,
+    TopUpRequest,
+    UnequipRequest,
 )
 from .security import create_access_token, decode_access_token, hash_password, verify_password
 
@@ -326,15 +330,22 @@ def leaderboard(
 def validate_run_relations(payload: RunSubmitRequest) -> None:
     """Kiểm tra quan hệ hợp lý lỏng để chặn điểm ảo, tránh chặn trận thật."""
     problems = []
-    if payload.boss_kills > payload.wave:
-        problems.append("boss_kills không thể lớn hơn wave")
+    if payload.mode == "hunt":
+        # Săn boss: tối đa 1 boss mỗi khu vực (3 khu vực), không xây tháp.
+        if payload.boss_kills > payload.zones_cleared:
+            problems.append("boss_kills không thể lớn hơn zones_cleared ở chế độ săn boss")
+        if payload.won and payload.zones_cleared < 3:
+            problems.append("Thắng săn boss phải qua đủ 3 khu vực")
+    else:
+        if payload.boss_kills > payload.wave:
+            problems.append("boss_kills không thể lớn hơn wave")
     if payload.boss_kills > payload.kills:
         problems.append("boss_kills không thể lớn hơn kills")
     if payload.kills > payload.duration_seconds * 20 + 100:
         problems.append("kills quá cao so với thời gian chơi")
-    if payload.score > payload.kills * 1000 + payload.wave * 5000 + 10000:
+    if payload.score > payload.kills * 1000 + payload.wave * 5000 + payload.boss_kills * 5000 + 10000:
         problems.append("score quá cao so với kills/wave")
-    if payload.gold_earned > payload.kills * 200 + payload.wave * 500 + 1000:
+    if payload.gold_earned > payload.kills * 200 + payload.wave * 500 + payload.boss_kills * 500 + 1000:
         problems.append("gold_earned quá cao so với kills/wave")
     if payload.towers_built > payload.duration_seconds + 50:
         problems.append("towers_built quá cao so với thời gian chơi")
@@ -351,47 +362,65 @@ def submit_run(
     rate_limit(f"run:{user.id}", limit=60, window_seconds=60)
     validate_run_relations(payload)
 
+    game_map = services.MAP_BY_ID.get(payload.map_id)
+    if game_map is None:
+        raise HTTPException(status_code=400, detail="Bản đồ không tồn tại")
+    profile = user.profile
+    if not services.map_unlocked(profile, game_map):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Bản đồ {game_map['name']} chưa mở khóa "
+                   f"(cần cấp {game_map['unlock_level']} hoặc wave kỷ lục {game_map['unlock_best_wave']})",
+        )
+
+    def duplicate_response(existing):
+        return {
+            "run": services.run_payload(existing),
+            "mode": payload.mode, "map_id": payload.map_id,
+            "difficulty": payload.difficulty,
+            "rewards": {
+                "bank_gold": 0, "xp": 0, "gems": 0, "loot": [],
+                "level": profile.level, "achievements_unlocked": [],
+            },
+            "profile": services.profile_payload(profile),
+            "duplicate": True,
+        }
+
     existing = db.scalar(
         select(GameRun).where(
             GameRun.user_id == user.id,
             GameRun.idempotency_key == payload.idempotency_key,
         )
     )
-    profile = user.profile
     if existing is not None:
-        return {
-            "run": services.run_payload(existing),
-            "rewards": {
-                "bank_gold": 0,
-                "xp": 0,
-                "level": profile.level,
-                "achievements_unlocked": [],
-            },
-            "profile": services.profile_payload(profile),
-            "duplicate": True,
-        }
+        return duplicate_response(existing)
 
+    # Săn boss không có wave/tháp: lưu wave = số khu vực đã qua để
+    # lịch sử/bảng xếp hạng giữ nguyên cấu trúc cũ.
+    stored_wave = max(1, payload.zones_cleared) if payload.mode == "hunt" else payload.wave
     run = GameRun(
         user_id=user.id,
         idempotency_key=payload.idempotency_key,
         score=payload.score,
-        wave=payload.wave,
+        wave=stored_wave,
         kills=payload.kills,
         duration_seconds=payload.duration_seconds,
         gold_earned=payload.gold_earned,
-        towers_built=payload.towers_built,
+        towers_built=0 if payload.mode == "hunt" else payload.towers_built,
         boss_kills=payload.boss_kills,
         won=payload.won,
     )
     db.add(run)
 
     cfg = services.get_game_config(db)
-    gold_reward, xp_reward = services.compute_rewards(run, cfg)
+    gold_reward, xp_reward = services.compute_rewards(
+        run, cfg, difficulty=payload.difficulty, mode=payload.mode)
     profile.bank_gold += gold_reward
     profile.xp += xp_reward
     profile.level = max(profile.level, services.level_for_xp(profile.xp))
     profile.best_score = max(profile.best_score, run.score)
-    profile.best_wave = max(profile.best_wave, run.wave)
+    if payload.mode == "defense":
+        profile.best_wave = max(profile.best_wave, run.wave)
     profile.total_runs += 1
     profile.total_kills += run.kills
     profile.total_play_seconds += run.duration_seconds
@@ -399,7 +428,20 @@ def submit_run(
         profile.wins += 1
 
     save = services.ensure_save_data(profile)
+    # Loot quay phía server theo seed idempotency — gửi trùng không nhân đôi
+    # vì request trùng bị chặn ở nhánh duplicate phía trên.
+    loot = services.roll_loot(
+        f"{user.id}:{payload.idempotency_key}", payload.mode, game_map,
+        payload.difficulty, payload.boss_kills, payload.zones_cleared, payload.won)
+    gems_before = save["gems"]
+    services.grant_loot(profile, save, loot)
+    gems_reward = save["gems"] - gems_before
+    services.update_map_progress(
+        save, payload.map_id, payload.mode, payload.difficulty,
+        payload.wave, payload.zones_cleared, payload.boss_kills, payload.won)
     services.update_quest_progress(save, run)
+    run._hunt_boss_kills = payload.boss_kills if payload.mode == "hunt" else 0
+    run._map_cleared = bool(payload.won)
     unlocked = services.check_achievements(profile, run, save)
     profile.save_data = save
 
@@ -415,24 +457,18 @@ def submit_run(
             )
         )
         db.refresh(profile)
-        return {
-            "run": services.run_payload(existing),
-            "rewards": {
-                "bank_gold": 0,
-                "xp": 0,
-                "level": profile.level,
-                "achievements_unlocked": [],
-            },
-            "profile": services.profile_payload(profile),
-            "duplicate": True,
-        }
+        return duplicate_response(existing)
     db.refresh(run)
     db.refresh(profile)
     return {
         "run": services.run_payload(run),
+        "mode": payload.mode, "map_id": payload.map_id,
+        "difficulty": payload.difficulty,
         "rewards": {
             "bank_gold": gold_reward,
             "xp": xp_reward,
+            "gems": gems_reward,
+            "loot": loot,
             "level": profile.level,
             "achievements_unlocked": unlocked,
         },
@@ -447,6 +483,18 @@ def get_shop(user: User = Depends(get_current_user)):
     return services.shop_payload(user.profile)
 
 
+def _spend(profile, save, item, price):
+    """Trừ tiền theo loại tiền của vật phẩm; raise 400 nếu không đủ."""
+    if item.get("currency") == "gems":
+        if save["gems"] < price:
+            raise HTTPException(status_code=400, detail="Không đủ kim cương")
+        save["gems"] -= price
+    else:
+        if profile.bank_gold < price:
+            raise HTTPException(status_code=400, detail="Không đủ vàng")
+        profile.bank_gold -= price
+
+
 @app.post("/api/shop/purchase")
 def purchase(
     payload: PurchaseRequest,
@@ -458,36 +506,172 @@ def purchase(
         raise HTTPException(status_code=400, detail="Vật phẩm không tồn tại")
     profile = user.profile
     save = services.ensure_save_data(profile)
+    kind = item["kind"]
 
-    if item["kind"] == "skin":
+    if kind == "skin":
         if item["id"] in save["owned_skins"]:
-            # Mua lại skin đã có = chọn skin đó, không trừ vàng.
+            # Mua lại skin đã có = chọn skin đó, không trừ tiền.
             save["selected_skin"] = item["id"]
-            profile.save_data = save
-            db.commit()
-            db.refresh(profile)
-            return {"shop": services.shop_payload(profile),
-                    "profile": services.profile_payload(profile)}
-        price = item["prices"][0]
-        if profile.bank_gold < price:
-            raise HTTPException(status_code=400, detail="Không đủ vàng")
-        profile.bank_gold -= price
-        save["owned_skins"] = list(save["owned_skins"]) + [item["id"]]
-        save["selected_skin"] = item["id"]
-    else:
+        else:
+            _spend(profile, save, item, item["prices"][0])
+            save["owned_skins"] = list(save["owned_skins"]) + [item["id"]]
+            save["selected_skin"] = item["id"]
+    elif kind == "effect":
+        if item["id"] in save["owned_effects"]:
+            # Đã sở hữu: chọn hiệu ứng; chọn lại lần nữa = tắt (dùng hiệu
+            # ứng riêng của skin).
+            save["selected_effect"] = None if save["selected_effect"] == item["id"] else item["id"]
+        else:
+            _spend(profile, save, item, item["prices"][0])
+            save["owned_effects"] = list(save["owned_effects"]) + [item["id"]]
+            save["selected_effect"] = item["id"]
+    elif kind in ("equipment", "consumable"):
+        _spend(profile, save, item, item["prices"][0])
+        save["inventory"][item["id"]] = save["inventory"].get(item["id"], 0) + 1
+        # Trang bị mua lần đầu tự mặc luôn cho tiện.
+        if kind == "equipment" and not save["equipment"].get(item["slot"]):
+            save["equipment"][item["slot"]] = item["id"]
+    else:  # upgrade
         current_level = int(save["upgrades"].get(item["id"], 0))
         if current_level >= item["max_level"]:
             raise HTTPException(status_code=400, detail="Nâng cấp đã đạt cấp tối đa")
-        price = item["prices"][current_level]
-        if profile.bank_gold < price:
-            raise HTTPException(status_code=400, detail="Không đủ vàng")
-        profile.bank_gold -= price
+        _spend(profile, save, item, item["prices"][current_level])
         save["upgrades"][item["id"]] = current_level + 1
 
     profile.save_data = save
     db.commit()
     db.refresh(profile)
     return {"shop": services.shop_payload(profile),
+            "profile": services.profile_payload(profile)}
+
+
+# ------------------------------------------------------------------- wallet
+@app.get("/api/wallet")
+def get_wallet(user: User = Depends(get_current_user)):
+    return services.wallet_payload(user.profile)
+
+
+@app.post("/api/wallet/topup")
+def topup(
+    payload: TopUpRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Nạp kim cương GIẢ LẬP (demo): không thu tiền thật.
+
+    Idempotent theo idempotency_key: gửi trùng không cộng kim cương lần 2.
+    """
+    rate_limit(f"topup:{user.id}", limit=30, window_seconds=300)
+    package = services.TOPUP_BY_ID.get(payload.package_id)
+    if package is None:
+        raise HTTPException(status_code=400, detail="Gói nạp không tồn tại")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    for tx in save["wallet_transactions"]:
+        if tx.get("idempotency_key") == payload.idempotency_key:
+            return {"wallet": services.wallet_payload(profile),
+                    "profile": services.profile_payload(profile),
+                    "transaction": tx, "duplicate": True}
+    total_gems = package["gems"] + package["bonus_gems"]
+    save["gems"] += total_gems
+    tx = {
+        "idempotency_key": payload.idempotency_key,
+        "package_id": package["id"],
+        "package_name": package["name"],
+        "price_vnd": package["price_vnd"],
+        "gems": total_gems,
+        "simulated": True,
+        "created_at": services._iso(services.datetime.now(services.timezone.utc)),
+    }
+    save["wallet_transactions"] = (save["wallet_transactions"] + [tx])[-50:]
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    return {"wallet": services.wallet_payload(profile),
+            "profile": services.profile_payload(profile),
+            "transaction": tx, "duplicate": False}
+
+
+# --------------------------------------------------------------------- maps
+@app.get("/api/maps")
+def get_maps(me_user: User | None = Depends(get_optional_user)):
+    profile = me_user.profile if me_user is not None else None
+    return services.maps_payload(profile)
+
+
+# ---------------------------------------------------------------- inventory
+@app.get("/api/inventory")
+def get_inventory(user: User = Depends(get_current_user)):
+    return services.inventory_payload(user.profile)
+
+
+@app.post("/api/inventory/equip")
+def equip_item(
+    payload: EquipRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    item = services.CATALOG_BY_ID.get(payload.item_id)
+    if item is None or item["kind"] != "equipment":
+        raise HTTPException(status_code=400, detail="Trang bị không tồn tại")
+    if item.get("slot") not in services.EQUIPMENT_SLOTS:
+        raise HTTPException(status_code=400, detail="Ô trang bị không hợp lệ")
+    if item["slot"] == "weapon" and item.get("weapon_type") not in services.WEAPON_TYPES:
+        raise HTTPException(status_code=400, detail="Loại vũ khí không hợp lệ")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if save["inventory"].get(item["id"], 0) <= 0:
+        raise HTTPException(status_code=400, detail="Bạn chưa sở hữu trang bị này")
+    save["equipment"][item["slot"]] = item["id"]
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    return {"inventory": services.inventory_payload(profile),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/inventory/unequip")
+def unequip_item(
+    payload: UnequipRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if payload.slot not in services.EQUIPMENT_SLOTS:
+        raise HTTPException(status_code=400, detail="Ô trang bị không hợp lệ")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    save["equipment"][payload.slot] = None
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    return {"inventory": services.inventory_payload(profile),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/inventory/consume")
+def consume_item(
+    payload: ConsumeRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    item = services.CATALOG_BY_ID.get(payload.item_id)
+    if item is None or item["kind"] != "consumable":
+        raise HTTPException(status_code=400, detail="Vật phẩm tiêu hao không tồn tại")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if save["inventory"].get(item["id"], 0) <= 0:
+        raise HTTPException(status_code=400, detail="Bạn không còn vật phẩm này")
+    remaining = save["inventory"][item["id"]] - 1
+    if remaining > 0:
+        save["inventory"][item["id"]] = remaining
+    else:
+        del save["inventory"][item["id"]]
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    return {"consumed": item["id"], "heal_pct": item.get("heal_pct", 0),
+            "inventory": services.inventory_payload(profile),
             "profile": services.profile_payload(profile)}
 
 
@@ -617,6 +801,14 @@ def admin_dashboard(admin: User = Depends(require_admin), db: Session = Depends(
     total_runs = db.scalar(select(func.count(GameRun.id))) or 0
     avg_score = db.scalar(select(func.avg(GameRun.score))) or 0
     avg_wave = db.scalar(select(func.avg(GameRun.wave))) or 0
+    total_gems = sum(
+        services.ensure_save_data(p)["gems"]
+        for p in db.scalars(
+            select(PlayerProfile)
+            .join(User, User.id == PlayerProfile.user_id)
+            .where(User.is_demo.is_(False))
+        ).all()
+    )
     total_bank_gold = db.scalar(
         select(func.coalesce(func.sum(PlayerProfile.bank_gold), 0))
         .join(User, User.id == PlayerProfile.user_id)
@@ -640,6 +832,7 @@ def admin_dashboard(admin: User = Depends(require_admin), db: Session = Depends(
             "avg_score": round(float(avg_score), 2),
             "avg_wave": round(float(avg_wave), 2),
             "total_bank_gold": int(total_bank_gold),
+            "total_gems": int(total_gems),
         },
         "recent_users": [services.user_lite_payload(u) for u in recent_users],
         "recent_runs": [
