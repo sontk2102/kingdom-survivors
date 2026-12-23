@@ -343,3 +343,8 @@ td select.mini-input{width:auto}
 .data-table th{color:var(--gold);font-size:.78rem;text-transform:uppercase;letter-spacing:.05em}
 .data-table tr.me-row td{background:rgba(232,185,62,.13);font-weight:700}
 input[type="number"],input[type="text"],select{background:#171008;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:.5rem .65rem;font:inherit}
+
+/* Chợ thế giới */
+.market-filters{align-items:flex-end;margin:.6rem 0}
+.market-filters .field{margin-bottom:0}
+.market-filters input[type="search"]{min-width:180px}

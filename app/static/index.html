@@ -28,6 +28,7 @@
     <button class="nav-btn" data-view="events">Sự kiện</button>
     <button class="nav-btn" data-view="leaderboard">Bảng xếp hạng</button>
     <button class="nav-btn" data-view="shop">Cửa hàng</button>
+    <button class="nav-btn" data-view="market">Chợ thế giới</button>
     <button class="nav-btn" data-view="wallet">Nạp kim cương</button>
     <button class="nav-btn" data-view="quests">Nhiệm vụ</button>
     <button class="nav-btn hidden" data-view="admin" id="navAdmin">Admin</button>
@@ -179,6 +180,7 @@
             <li>Phó bản Săn Boss rơi <strong>đá cường hóa</strong> để đập đồ lên +15 trong Túi đồ.</li>
             <li><strong>Pet</strong> đi theo đánh phụ + nhặt đồ gần nó; ấp trứng ở tab Pet · Cưỡi · Cánh. <strong>Thú cưỡi</strong> tự xuất hiện khi di chuyển (không cần phím), <strong>cánh</strong> vỗ sau lưng và đập +15 bằng đá.</li>
             <li><strong>Đấu trường</strong>: đấu 1v1 với bản sao AI của người chơi khác, thắng cộng điểm ELO. <strong>Bang hội</strong>: chat, cống hiến nhận buff, đánh boss bang mỗi ngày.</li>
+            <li><strong>Chợ thế giới</strong>: rao bán trang bị/bình máu/trứng pet/cánh/đá cường hóa từ Túi đồ, mua đồ của người chơi khác bằng vàng hoặc kim cương (phí chợ 5% trừ vào tiền người bán, tin hết hạn sau 7 ngày đồ tự trả về túi).</li>
             <li><strong>Boss thế giới</strong> xuất hiện 9h/13h/19h/21h (giờ VN) ở tab Sự kiện; <strong>Tháp vô tận</strong> leo tầng càng cao thưởng càng lớn, mỗi 5 tầng có boss.</li>
           </ul>
         </div>
@@ -250,6 +252,11 @@
     <div id="shopContent"><p class="muted">Đang tải…</p></div>
   </section>
 
+  <!-- ============ CHỢ THẾ GIỚI ============ -->
+  <section id="view-market" class="view">
+    <div id="marketContent"><p class="muted">Đang tải chợ thế giới…</p></div>
+  </section>
+
   <!-- ============ NẠP KIM CƯƠNG ============ -->
   <section id="view-wallet" class="view">
     <div id="walletContent"><p class="muted">Đang tải…</p></div>
@@ -306,6 +313,34 @@
     <h2 id="classTitle">Chọn lớp nhân vật</h2>
     <p class="muted small center" id="classModalNote">Mỗi lớp gắn với một loại vũ khí và bộ chỉ số riêng. Lần chọn đầu tiên miễn phí; đổi lớp sau này tốn 50 kim cương. Cấp tối đa 60, mỗi cấp +5 điểm chỉ số, mỗi 5 cấp mở 1 kỹ năng.</p>
     <div class="class-cards" id="classCards"></div>
+  </div>
+</div>
+
+
+<!-- ============ RAO BÁN LÊN CHỢ THẾ GIỚI ============ -->
+<div class="modal-backdrop hidden" id="marketSellModal" role="dialog" aria-modal="true" aria-labelledby="marketSellTitle">
+  <div class="modal-card">
+    <button class="modal-close" id="marketSellClose" aria-label="Đóng">×</button>
+    <h2 id="marketSellTitle">Rao bán lên chợ thế giới</h2>
+    <p class="muted small" id="marketSellItem">—</p>
+    <form id="marketSellForm" novalidate>
+      <label class="field">Số lượng rao bán
+        <input type="number" id="marketSellQty" min="1" step="1" value="1" required>
+      </label>
+      <label class="field">Tiền tệ
+        <select id="marketSellCurrency">
+          <option value="gold">Vàng</option>
+          <option value="gems">Kim cương ◆</option>
+        </select>
+      </label>
+      <label class="field">Đơn giá (giá mỗi món)
+        <input type="number" id="marketSellPrice" min="1" step="1" value="1000" required>
+      </label>
+      <p class="small" id="marketSellPreview"></p>
+      <p class="muted tiny">Đăng bán là đồ bị trừ khỏi túi ngay (ký gửi trên chợ). Tin hết hạn sau 7 ngày hoặc khi bạn hủy, đồ tự trả về túi. Bán thành công bị trừ phí chợ 5%. Cấp đập +N đi kèm tin: người mua nhận cấp đập cao hơn giữa cấp của tin và cấp họ đã có cho món đó.</p>
+      <p class="form-error hidden" id="marketSellError"></p>
+      <button type="submit" class="btn btn-primary btn-block" id="marketSellSubmit">Đăng rao bán</button>
+    </form>
   </div>
 </div>
 

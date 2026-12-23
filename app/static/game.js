@@ -445,6 +445,7 @@ function switchView(view) {
   else if (view === 'events') loadEventsView();
   else if (view === 'leaderboard') loadLeaderboard();
   else if (view === 'shop') loadShopView();
+  else if (view === 'market') loadMarketView();
   else if (view === 'wallet') loadWalletView();
   else if (view === 'quests') loadQuestsView();
   else if (view === 'admin') loadAdminView();
@@ -1016,6 +1017,12 @@ function inventoryHtml(shop, byId) {
       '<span class="badge">' + esc(RARITY_LABELS[item.rarity] || 'Xanh lá') + '</span> ' +
       (item.weapon_type ? '<span class="badge gold">' + WEAPON_INFO[item.weapon_type].name + '</span> ' : '') +
       '<span class="badge ok">x' + inventory[itemId] + '</span>' +
+      (((shop.bound_inventory || {})[itemId] || 0)
+        ? ' <span class="badge bad" title="Đồ khóa: mua shop/quà — không bán được">🔒 Khóa x' +
+          (shop.bound_inventory || {})[itemId] + '</span>' : '') +
+      ((inventory[itemId] - ((shop.bound_inventory || {})[itemId] || 0)) > 0
+        ? ' <span class="badge ok" title="Đồ không khóa: rao bán được trên chợ">Không khóa x' +
+          (inventory[itemId] - ((shop.bound_inventory || {})[itemId] || 0)) + '</span>' : '') +
       (equipped ? ' <span class="badge gold">Đang trang bị</span>' : '') +
       '<div class="muted small">' + esc(item.description) + '</div>' +
       (item.stats ? '<div class="item-stats">' + esc(statsLabel(
@@ -1029,15 +1036,78 @@ function inventoryHtml(shop, byId) {
         ? (item.weapon_type && currentClassId() && CLASS_INFO[currentClassId()].weapon_type !== item.weapon_type
             ? '<span class="badge bad">Không hợp lớp</span>'
             : '<button class="btn btn-primary btn-sm" data-equip="' + esc(itemId) + '">Trang bị</button>') : '') +
+      sellButtonHtml(itemId, item.name + (((shop.enhancements || {})[itemId] || 0)
+          ? ' +' + shop.enhancements[itemId] : ''),
+        inventory[itemId] - ((shop.bound_inventory || {})[itemId] || 0),
+        (shop.enhancements || {})[itemId] || 0,
+        equipped && !((shop.bound_inventory || {})[itemId] || 0)
+          && inventory[itemId] - ((shop.bound_inventory || {})[itemId] || 0) <= 1
+          ? 'Đang trang bị món duy nhất — tháo trước khi bán' : '') +
       '</div>';
   }).join('');
   return '<h3>Đang trang bị</h3><div class="stat-grid">' + equippedSummary + '</div>' + enhancePanelHtml(shop, byId) +
     '<p class="small">Tổng chỉ số trang bị: <span class="item-stats">' +
     esc(statsLabel(Object.fromEntries(Object.entries(stats).filter(([, v]) => v))) || 'chưa có') + '</span></p>' +
     '<h3 style="margin-top:1rem">Túi đồ</h3>' +
-    (rows || '<p class="empty-note">Túi đồ trống. Mua trang bị ở tab Trang bị & vật phẩm hoặc săn boss để nhặt đồ rơi.</p>');
+    '<p class="muted small">Đồ <strong>KHÔNG KHÓA</strong> (rơi từ boss/tháp/PvP, mua từ chợ) rao bán được ở <strong>Chợ thế giới</strong>. ' +
+    'Đồ <strong>🔒 KHÓA</strong> (mua shop, quà điểm danh/sự kiện) không bán được. Dùng bình máu/đập đồ/ấp trứng sẽ tiêu đồ khóa trước.</p>' +
+    ((rows + marketMaterialRowsHtml(shop)) ||
+      '<p class="empty-note">Túi đồ trống. Mua trang bị ở tab Trang bị & vật phẩm hoặc săn boss để nhặt đồ rơi.</p>');
 }
 
+
+function sellButtonHtml(itemId, displayName, unboundCount, enhancementLevel, blockReason) {
+  if (!unboundCount || unboundCount <= 0) {
+    return '<span class="muted small" title="Đồ khóa không rao bán được">🔒 Đồ khóa — không bán được</span>';
+  }
+  if (blockReason) {
+    return '<span class="muted small">' + esc(blockReason) + '</span>';
+  }
+  return '<button class="btn btn-sm" data-sell-item="' + esc(itemId) +
+    '" data-sell-name="' + esc(displayName) + '" data-sell-max="' + unboundCount +
+    '" data-sell-enh="' + (enhancementLevel || 0) + '">🏪 Rao bán</button>';
+}
+function marketMaterialRowsHtml(shop) {
+  const comp = shop.companions || {};
+  const rows = [];
+  const eggs = comp.pet_eggs || 0;
+  const boundEggs = comp.bound_pet_eggs || 0;
+  if (eggs > 0) {
+    rows.push('<div class="inv-row"><div class="inv-main">' +
+      '<strong class="rarity-epic">🥚 Trứng pet bí ẩn</strong> ' +
+      '<span class="badge">Tím</span> <span class="badge ok">x' + eggs + '</span>' +
+      (boundEggs ? ' <span class="badge bad">🔒 Khóa x' + boundEggs + '</span>' : '') +
+      (eggs - boundEggs > 0 ? ' <span class="badge ok">Không khóa x' + (eggs - boundEggs) + '</span>' : '') +
+      '<div class="muted small">Ấp trứng nhận pet ngẫu nhiên. Trứng rơi từ boss là đồ không khóa; trứng mua shop/quà điểm danh là đồ khóa.</div></div>' +
+      sellButtonHtml('pet_egg', 'Trứng pet bí ẩn', eggs - boundEggs, 0, '') + '</div>');
+  }
+  const stones = shop.enhancement_stones || 0;
+  const boundStones = shop.bound_enhancement_stones || 0;
+  if (stones > 0) {
+    rows.push('<div class="inv-row"><div class="inv-main">' +
+      '<strong class="rarity-rare">⛏ Đá cường hóa</strong> ' +
+      '<span class="badge">Xanh lam</span> <span class="badge ok">x' + fmtNum(stones) + '</span>' +
+      (boundStones ? ' <span class="badge bad">🔒 Khóa x' + fmtNum(boundStones) + '</span>' : '') +
+      (stones - boundStones > 0 ? ' <span class="badge ok">Không khóa x' + fmtNum(stones - boundStones) + '</span>' : '') +
+      '<div class="muted small">Đập trang bị/cánh lên +N. Đá rơi từ boss là đồ không khóa; đá mua shop/quà là đồ khóa. Khi đập đồ, hệ thống tiêu đá khóa trước.</div></div>' +
+      sellButtonHtml('enhancement_stone', 'Đá cường hóa', stones - boundStones, 0, '') + '</div>');
+  }
+  (comp.wings || []).filter((w) => w.owned).forEach((w) => {
+    rows.push('<div class="inv-row"><div class="inv-main">' +
+      '<strong class="rarity-' + esc(w.rarity || 'common') + '">🪽 ' + esc(w.display_name) + '</strong> ' +
+      '<span class="badge">' + esc(RARITY_LABELS[w.rarity] || '') + '</span>' +
+      (w.bound ? ' <span class="badge bad">🔒 Khóa</span>' : '') +
+      (w.unbound ? ' <span class="badge ok">Không khóa</span>' : '') +
+      (w.selected ? ' <span class="badge gold">Đang đeo</span>' : '') +
+      '<div class="muted small">' + esc(w.description || '') + '</div>' +
+      (w.stats ? '<div class="item-stats">' + esc(statsLabel(w.stats)) + '</div>' : '') +
+      '</div>' +
+      sellButtonHtml(w.id, w.display_name, w.unbound ? 1 : 0, w.enhancement_level || 0,
+        w.selected && !w.bound ? 'Đang đeo cánh này — tháo trước khi bán' : '') +
+      '</div>');
+  });
+  return rows.join('');
+}
 let enhanceSelection = { itemId: null, stones: 5 };
 let lastEnhanceResult = null;
 function enhanceChanceRange(currentLevel, stones) {
@@ -1131,6 +1201,7 @@ function bindEnhancePanel(root) {
 }
 function bindInventoryButtons(root) {
   bindEnhancePanel(root);
+  bindSellButtons(root);
   root.querySelectorAll('[data-equip]').forEach((b) => {
     b.onclick = async () => {
       b.disabled = true;
@@ -1265,6 +1336,298 @@ function renderQuests(daily) {
   });
 }
 
+/* ---------------- Chợ thế giới ---------------- */
+let marketState = { q: '', category: '', rarity: '', currency: '', sort: 'newest', page: 1 };
+let marketData = null;
+let marketMine = null;
+let marketSellTarget = null;
+
+function marketCurrencyLabel(currency, amount) {
+  return currency === 'gems'
+    ? '<span class="gem-text">◆ ' + fmtNum(amount) + ' kim cương</span>'
+    : '<span class="gold-text">' + fmtNum(amount) + ' vàng</span>';
+}
+function marketTimeLeft(seconds) {
+  if (seconds == null) return '';
+  if (seconds <= 0) return 'đã hết hạn';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return 'còn ' + days + ' ngày ' + hours + ' giờ';
+  if (hours > 0) return 'còn ' + hours + ' giờ ' + mins + ' phút';
+  return 'còn ' + Math.max(1, mins) + ' phút';
+}
+async function loadMarketView() {
+  const box = $('marketContent');
+  box.innerHTML = '<p class="muted">Đang tải chợ thế giới…</p>';
+  const params = new URLSearchParams({
+    q: marketState.q, category: marketState.category, rarity: marketState.rarity,
+    currency: marketState.currency, sort: marketState.sort,
+    page: String(marketState.page), page_size: '24',
+  });
+  try {
+    marketData = await api('/api/market?' + params.toString());
+    marketMine = null;
+    if (currentUser) {
+      try { marketMine = await api('/api/market/mine'); } catch (e) { marketMine = null; }
+    }
+    renderMarket();
+  } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+}
+function marketListingCard(listing) {
+  const item = listing.item || {};
+  const rarity = item.rarity || 'common';
+  const mine = listing.is_mine;
+  const qtyInput = listing.quantity > 1 && !mine
+    ? '<label class="muted small">Số lượng mua <input class="mini-input" type="number" min="1" max="' +
+      listing.quantity + '" value="' + listing.quantity + '" id="marketQty-' + listing.id + '"></label>'
+    : '';
+  let action;
+  if (mine) {
+    action = '<span class="badge gold">Tin của bạn</span>' +
+      '<button class="btn btn-sm btn-danger" data-market-cancel="' + listing.id + '">Hủy rao (trả đồ về túi)</button>';
+  } else if (!currentUser) {
+    action = '<button class="btn btn-primary" data-open-auth="login">Đăng nhập để mua</button>';
+  } else {
+    action = qtyInput + '<button class="btn btn-primary" data-market-buy="' + listing.id + '">Mua · ' +
+      marketCurrencyLabel(listing.currency, listing.total_price) + '</button>';
+  }
+  return '<div class="shop-card rarity-border-' + esc(rarity) + '">' +
+    '<div class="btn-row"><span class="badge rarity-' + esc(rarity) + '">' +
+    esc(item.rarity_label || rarity) + '</span>' +
+    '<span class="badge gold">' + esc(listing.category_label || '') + '</span>' +
+    '<span class="badge ok">Không khóa</span>' +
+    (listing.enhancement_level ? '<span class="badge gold">+' + listing.enhancement_level + '</span>' : '') +
+    '<span class="badge">x' + fmtNum(listing.quantity) + '</span></div>' +
+    '<h4 class="rarity-' + esc(rarity) + '">' + esc(item.icon || '📦') + ' ' + esc(listing.display_name) + '</h4>' +
+    '<p>' + esc(item.description || '') + '</p>' +
+    (item.stats && Object.keys(item.stats).length
+      ? '<div class="item-stats">' + esc(statsLabel(item.stats)) + '</div>' : '') +
+    (item.heal_pct ? '<div class="item-stats">Hồi ' + item.heal_pct + '% máu (phím Q trong ván)</div>' : '') +
+    '<div class="small">Đơn giá: <strong>' + marketCurrencyLabel(listing.currency, listing.unit_price) +
+    '</strong>/món · Cả lô: <strong>' + marketCurrencyLabel(listing.currency, listing.total_price) + '</strong></div>' +
+    '<div class="muted small">Người bán: <strong>' + esc(listing.seller.display_name || listing.seller.username) +
+    '</strong> @' + esc(listing.seller.username) + (listing.seller.is_demo ? ' (demo)' : '') +
+    ' · ' + esc(marketTimeLeft(listing.seconds_remaining)) + '</div>' +
+    action + '</div>';
+}
+function renderMarket() {
+  const data = marketData;
+  if (!data) return;
+  const meta = data.meta || {};
+  const balances = data.balances;
+  const categories = meta.categories || [];
+  const filterHtml =
+    '<div class="inline-form market-filters">' +
+    '<label class="field">Tìm theo tên<input type="search" id="marketQ" placeholder="vd: Kiếm của Vua…" value="' + esc(marketState.q) + '"></label>' +
+    '<label class="field">Loại đồ<select id="marketCategory"><option value="">Tất cả</option>' +
+    categories.map((c) => '<option value="' + esc(c.id) + '"' +
+      (marketState.category === c.id ? ' selected' : '') + '>' + esc(c.label) + '</option>').join('') + '</select></label>' +
+    '<label class="field">Phẩm chất<select id="marketRarity"><option value="">Tất cả</option>' +
+    [['common', 'Xanh lá'], ['rare', 'Xanh lam'], ['epic', 'Tím'], ['legendary', 'Vàng']]
+      .map(([id, label]) => '<option value="' + id + '"' +
+        (marketState.rarity === id ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
+    '<label class="field">Tiền tệ<select id="marketCurrency"><option value="">Tất cả</option>' +
+    '<option value="gold"' + (marketState.currency === 'gold' ? ' selected' : '') + '>Vàng</option>' +
+    '<option value="gems"' + (marketState.currency === 'gems' ? ' selected' : '') + '>Kim cương ◆</option></select></label>' +
+    '<label class="field">Sắp xếp<select id="marketSort">' +
+    [['newest', 'Mới nhất'], ['price_asc', 'Đơn giá tăng dần'], ['price_desc', 'Đơn giá giảm dần']]
+      .map(([id, label]) => '<option value="' + id + '"' +
+        (marketState.sort === id ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
+    '<button class="btn btn-primary" id="btnMarketFilter">Lọc</button>' +
+    '<button class="btn" id="btnMarketRefresh">Làm mới</button></div>';
+
+  let mineHtml = '';
+  if (currentUser && marketMine) {
+    const myListings = marketMine.listings || [];
+    const history = marketMine.history || [];
+    mineHtml = '<div class="panel" style="margin-top:1rem"><h3>Tin rao của tôi (' +
+      myListings.length + '/' + (meta.max_active_listings || 20) + ')</h3>' +
+      (myListings.length
+        ? '<div class="cards-grid">' + myListings.map(marketListingCard).join('') + '</div>'
+        : '<p class="muted small">Chưa có tin rao nào. Vào Cửa hàng → Túi đồ, bấm "Rao bán" ở món đồ không khóa muốn bán.</p>') +
+      '<h3 style="margin-top:1rem">Lịch sử mua/bán của tôi</h3>' +
+      (history.length
+        ? '<div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Loại</th><th>Đồ</th>' +
+          '<th>Đối tác</th><th>Tổng giá</th><th>Phí chợ</th><th>Người bán nhận</th></tr></thead><tbody>' +
+          history.map((tx) => '<tr><td>' + esc(fmtDate(tx.created_at)) + '</td>' +
+            '<td>' + (tx.role === 'bought' ? '<span class="badge ok">Đã mua</span>' : '<span class="badge gold">Đã bán</span>') + '</td>' +
+            '<td><strong>' + esc(tx.display_name) + '</strong> x' + fmtNum(tx.quantity) + '</td>' +
+            '<td>' + esc(tx.role === 'bought'
+              ? (tx.seller.display_name || tx.seller.username)
+              : (tx.buyer.display_name || tx.buyer.username)) + '</td>' +
+            '<td>' + marketCurrencyLabel(tx.currency, tx.total_price) + '</td>' +
+            '<td>' + marketCurrencyLabel(tx.currency, tx.fee) + '</td>' +
+            '<td>' + marketCurrencyLabel(tx.currency, tx.seller_received) + '</td></tr>').join('') +
+          '</tbody></table></div>'
+        : '<p class="muted small">Chưa có giao dịch nào.</p>') + '</div>';
+  }
+
+  $('marketContent').innerHTML =
+    '<div class="panel"><div class="panel-head"><h2>🏪 Chợ thế giới</h2>' +
+    (balances
+      ? '<span>Vàng: <span class="gold-text" style="font-size:1.15rem">' + fmtNum(balances.bank_gold) + '</span>' +
+        ' · Kim cương: <span class="gem-text" style="font-size:1.15rem">◆ ' + fmtNum(balances.gems) + '</span></span>'
+      : '<span class="muted small">Khách xem chợ được — đăng nhập để mua/bán.</span>') +
+    '</div>' +
+    '<p class="muted small">Chỉ đồ <strong>KHÔNG KHÓA</strong> mới rao bán được: đồ rơi từ săn boss/tháp/PvP/boss bang/boss thế giới và đồ mua từ chợ (mua xong vẫn không khóa, bán lại được). ' +
+    'Đồ <strong>KHÓA</strong> mua trong shop, quà điểm danh/sự kiện và đồ seed không bán được. ' +
+    'Giá hiển thị là <strong>đơn giá mỗi món</strong>; mua một phần số lượng được. Phí chợ <strong>' + (meta.fee_pct || 5) +
+    '%</strong> trừ vào tiền người bán. Tin hết hạn sau <strong>' + (meta.listing_days || 7) +
+    ' ngày</strong>, đồ tự trả về túi người bán. Cấp đập +N đi kèm tin: người mua nhận cấp cao hơn giữa cấp của tin và cấp đã có.</p>' +
+    filterHtml +
+    '<p class="muted small" style="margin:.6rem 0">Có <strong>' + fmtNum(data.total) + '</strong> tin rao · Trang ' +
+    data.page + '/' + data.pages + '</p>' +
+    ((data.listings || []).length
+      ? '<div class="cards-grid">' + data.listings.map(marketListingCard).join('') + '</div>'
+      : '<p class="empty-note">Không có tin rao nào khớp bộ lọc.</p>') +
+    '<div class="btn-row center" style="margin-top:1rem">' +
+    '<button class="btn" id="btnMarketPrev"' + (data.page <= 1 ? ' disabled' : '') + '>← Trang trước</button>' +
+    '<button class="btn" id="btnMarketNext"' + (data.page >= data.pages ? ' disabled' : '') + '>Trang sau →</button></div>' +
+    '</div>' + mineHtml;
+
+  const applyFilters = () => {
+    marketState = {
+      q: $('marketQ').value.trim(), category: $('marketCategory').value,
+      rarity: $('marketRarity').value, currency: $('marketCurrency').value,
+      sort: $('marketSort').value, page: 1,
+    };
+    loadMarketView();
+  };
+  $('btnMarketFilter').onclick = applyFilters;
+  $('marketQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') applyFilters(); });
+  ['marketCategory', 'marketRarity', 'marketCurrency', 'marketSort'].forEach((id) => {
+    $(id).onchange = applyFilters;
+  });
+  $('btnMarketRefresh').onclick = loadMarketView;
+  const prev = $('btnMarketPrev'), next = $('btnMarketNext');
+  if (prev) prev.onclick = () => { marketState.page = Math.max(1, marketState.page - 1); loadMarketView(); };
+  if (next) next.onclick = () => { marketState.page += 1; loadMarketView(); };
+
+  const root = $('marketContent');
+  root.querySelectorAll('[data-market-buy]').forEach((b) => {
+    b.onclick = async () => {
+      const listing = (marketData.listings || []).find((l) => String(l.id) === String(b.dataset.marketBuy));
+      if (!listing) return;
+      const qtyInput = $('marketQty-' + listing.id);
+      const qty = qtyInput ? clamp(Number(qtyInput.value) || listing.quantity, 1, listing.quantity)
+        : listing.quantity;
+      const total = listing.unit_price * qty;
+      const balance = listing.currency === 'gems'
+        ? ((currentUser.profile || {}).gems || 0)
+        : ((currentUser.profile || {}).bank_gold || 0);
+      const currencyName = listing.currency === 'gems' ? 'kim cương' : 'vàng';
+      if (!window.confirm('Mua ' + listing.display_name + ' x' + qty + ' với giá ' +
+        fmtNum(total) + ' ' + currencyName + '?\nSố dư sau khi mua: ' +
+        fmtNum(balance - total) + ' ' + currencyName +
+        '.\nĐồ nhận được là đồ KHÔNG KHÓA (bán lại được).')) return;
+      b.disabled = true; const old = b.innerHTML; b.textContent = 'Đang giao dịch…';
+      try {
+        const res = await api('/api/market/listings/' + listing.id + '/buy',
+          { method: 'POST', body: { quantity: qty } });
+        if (res.profile && currentUser) { currentUser.profile = res.profile; renderAuthArea(); }
+        toast('Mua thành công ' + listing.display_name + ' x' + qty + '!', 'success');
+        loadMarketView();
+      } catch (e) { toast(e.message, 'error'); b.disabled = false; b.innerHTML = old; }
+    };
+  });
+  root.querySelectorAll('[data-market-cancel]').forEach((b) => {
+    b.onclick = async () => {
+      if (!window.confirm('Hủy tin rao này? Đồ ký gửi sẽ trả về túi của bạn.')) return;
+      b.disabled = true;
+      try {
+        const res = await api('/api/market/listings/' + b.dataset.marketCancel, { method: 'DELETE' });
+        if (res.profile && currentUser) { currentUser.profile = res.profile; renderAuthArea(); }
+        toast('Đã hủy tin rao, đồ đã trả về túi.', 'success');
+        loadMarketView();
+      } catch (e) { toast(e.message, 'error'); b.disabled = false; }
+    };
+  });
+}
+
+/* ---- Form rao bán (mở từ Túi đồ / tab Pet·Cưỡi·Cánh) ---- */
+function openSellForm(itemId, displayName, maxQty, enhancementLevel) {
+  if (!currentUser) { openAuth('login'); return; }
+  marketSellTarget = { itemId, displayName, maxQty: Math.max(0, Number(maxQty) || 0),
+    enhancementLevel: Number(enhancementLevel) || 0 };
+  $('marketSellItem').innerHTML = 'Đồ rao bán: <strong>' + esc(displayName) + '</strong>' +
+    ' · Có <strong>' + fmtNum(marketSellTarget.maxQty) + '</strong> món KHÔNG KHÓA bán được' +
+    (marketSellTarget.enhancementLevel
+      ? ' · Cấp đập +' + marketSellTarget.enhancementLevel + ' đi kèm tin' : '');
+  const qtyInput = $('marketSellQty');
+  qtyInput.max = String(Math.max(1, marketSellTarget.maxQty));
+  qtyInput.value = '1';
+  $('marketSellError').classList.add('hidden');
+  updateSellPreview();
+  $('marketSellModal').classList.remove('hidden');
+  $('marketSellPrice').focus();
+}
+function closeSellForm() { $('marketSellModal').classList.add('hidden'); }
+function updateSellPreview() {
+  const qty = Math.max(0, Number($('marketSellQty').value) || 0);
+  const price = Math.max(0, Number($('marketSellPrice').value) || 0);
+  const currency = $('marketSellCurrency').value;
+  const total = qty * price;
+  const fee = Math.floor(total * 5 / 100);
+  $('marketSellPreview').innerHTML = 'Tổng giá cả lô: <strong>' +
+    marketCurrencyLabel(currency, total) + '</strong> · Phí chợ 5%: ' +
+    marketCurrencyLabel(currency, fee) + ' · Bạn nhận khi bán hết: <strong>' +
+    marketCurrencyLabel(currency, total - fee) + '</strong>';
+}
+function bindSellButtons(root) {
+  root.querySelectorAll('[data-sell-item]').forEach((b) => {
+    b.onclick = () => openSellForm(b.dataset.sellItem, b.dataset.sellName,
+      Number(b.dataset.sellMax) || 0, Number(b.dataset.sellEnh) || 0);
+  });
+}
+(function initSellForm() {
+  const modal = $('marketSellModal');
+  if (!modal) return;
+  $('marketSellClose').onclick = closeSellForm;
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeSellForm(); });
+  ['marketSellQty', 'marketSellPrice', 'marketSellCurrency'].forEach((id) => {
+    $(id).addEventListener('input', updateSellPreview);
+    $(id).addEventListener('change', updateSellPreview);
+  });
+  $('marketSellForm').onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!marketSellTarget) return;
+    const qty = Number($('marketSellQty').value) || 0;
+    const price = Number($('marketSellPrice').value) || 0;
+    const currency = $('marketSellCurrency').value;
+    const errBox = $('marketSellError');
+    errBox.classList.add('hidden');
+    if (qty < 1 || qty > marketSellTarget.maxQty) {
+      errBox.textContent = 'Số lượng phải từ 1 đến ' + marketSellTarget.maxQty + ' (phần không khóa).';
+      errBox.classList.remove('hidden'); return;
+    }
+    if (price < 1) {
+      errBox.textContent = 'Đơn giá phải lớn hơn 0.';
+      errBox.classList.remove('hidden'); return;
+    }
+    const btn = $('marketSellSubmit');
+    btn.disabled = true; btn.textContent = 'Đang đăng rao…';
+    try {
+      const res = await api('/api/market/listings', {
+        method: 'POST',
+        body: { item_id: marketSellTarget.itemId, quantity: qty,
+          currency, unit_price: price },
+      });
+      if (res.profile && currentUser) { currentUser.profile = res.profile; renderAuthArea(); }
+      closeSellForm();
+      toast('Đã đăng rao bán ' + marketSellTarget.displayName + ' x' + qty +
+        ' lên chợ thế giới!', 'success');
+      if (currentView === 'shop') loadShopView();
+      else if (currentView === 'companions') loadCompanionsView();
+      else if (currentView === 'market') loadMarketView();
+    } catch (e) {
+      errBox.textContent = e.message; errBox.classList.remove('hidden');
+    } finally {
+      btn.disabled = false; btn.textContent = 'Đăng rao bán';
+    }
+  };
+})();
+
 /* ---------------- Admin ---------------- */
 async function loadAdminView() {
   const box = $('adminContent');
@@ -1297,6 +1660,7 @@ async function loadAdminView() {
     '<button class="btn btn-primary" type="submit" id="btnAnnCreate">Đăng thông báo</button></form>' +
     '<div id="adminAnnouncements" style="margin-top:1rem"><p class="muted">Đang tải…</p></div></div></div>' +
 
+    '<div class="panel"><h3>Chợ thế giới — tin rao đang active</h3><div id="adminMarket"><p class="muted">Đang tải…</p></div></div>' +
     '<div class="panel"><h3>Ván đấu gần đây</h3><div id="adminRuns"><p class="muted">Đang tải…</p></div></div>' +
     '<div class="panel"><h3>Nhật ký kiểm toán (audit)</h3><div id="adminAudit"><p class="muted">Đang tải…</p></div></div>';
 
@@ -1318,7 +1682,7 @@ async function loadAdminView() {
     btn.disabled = false;
   };
   loadAdminDashboard(); loadAdminUsers(); loadAdminConfig();
-  loadAdminAnnouncements(); loadAdminRuns(); loadAdminAudit();
+  loadAdminAnnouncements(); loadAdminRuns(); loadAdminAudit(); loadAdminMarket();
 }
 async function loadAdminDashboard() {
   const box = $('adminDashboard'); if (!box) return;
@@ -1414,6 +1778,56 @@ async function loadAdminUsers() {
           } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
         };
       });
+    });
+  } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+}
+
+async function loadAdminMarket() {
+  const box = $('adminMarket'); if (!box) return;
+  try {
+    const data = await api('/api/admin/market');
+    const listings = data.listings || [];
+    const txs = data.transactions || [];
+    box.innerHTML =
+      (listings.length
+        ? '<div class="table-wrap"><table><thead><tr><th>Đồ</th><th>Người bán</th><th>Số lượng</th>' +
+          '<th>Đơn giá</th><th>Còn lại</th><th></th></tr></thead><tbody>' +
+          listings.map((l) => '<tr><td><strong class="rarity-' + esc((l.item || {}).rarity || 'common') + '">' +
+            esc((l.item || {}).icon || '📦') + ' ' + esc(l.display_name) + '</strong>' +
+            '<br><span class="muted small">' + esc(l.category_label || '') + ' · ' +
+            esc((l.item || {}).rarity_label || '') + '</span></td>' +
+            '<td>' + esc(l.seller.display_name || l.seller.username) +
+            '<br><span class="muted small">@' + esc(l.seller.username) + '</span></td>' +
+            '<td>x' + fmtNum(l.quantity) + '</td>' +
+            '<td>' + marketCurrencyLabel(l.currency, l.unit_price) + '</td>' +
+            '<td>' + esc(marketTimeLeft(l.seconds_remaining)) + '</td>' +
+            '<td><button class="btn btn-sm btn-danger" data-admin-market-del="' + l.id +
+            '">Gỡ tin (trả đồ)</button></td></tr>').join('') +
+          '</tbody></table></div>'
+        : '<p class="empty-note">Không có tin rao nào đang active.</p>') +
+      '<h4 style="margin:.8rem 0 .4rem">Giao dịch gần đây</h4>' +
+      (txs.length
+        ? '<div class="table-wrap"><table><thead><tr><th>Thời gian</th><th>Đồ</th><th>Người bán → Người mua</th>' +
+          '<th>Tổng giá</th><th>Phí</th></tr></thead><tbody>' +
+          txs.map((tx) => '<tr><td>' + esc(fmtDate(tx.created_at)) + '</td>' +
+            '<td><strong>' + esc(tx.display_name) + '</strong> x' + fmtNum(tx.quantity) + '</td>' +
+            '<td>' + esc(tx.seller.display_name || tx.seller.username) + ' → ' +
+            esc(tx.buyer.display_name || tx.buyer.username) + '</td>' +
+            '<td>' + marketCurrencyLabel(tx.currency, tx.total_price) + '</td>' +
+            '<td>' + marketCurrencyLabel(tx.currency, tx.fee) + '</td></tr>').join('') +
+          '</tbody></table></div>'
+        : '<p class="muted small">Chưa có giao dịch nào.</p>');
+    box.querySelectorAll('[data-admin-market-del]').forEach((b) => {
+      b.onclick = async () => {
+        if (!window.confirm('Gỡ tin rao #' + b.dataset.adminMarketDel +
+          '? Đồ ký gửi sẽ trả về túi người bán.')) return;
+        b.disabled = true;
+        try {
+          await api('/api/admin/market/listings/' + b.dataset.adminMarketDel, { method: 'DELETE' });
+          toast('Đã gỡ tin rao, đồ đã trả người bán.', 'success');
+          loadAdminMarket(); loadAdminAudit();
+        } catch (e) { toast(e.message, 'error'); b.disabled = false; }
+      };
     });
   } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
 }
@@ -1619,7 +2033,9 @@ function renderCompanions() {
     '<div class="shop-card rarity-border-' + esc(item.rarity || 'common') + '">' +
     '<div class="btn-row">' + rarityBadgeHtml(item.rarity) +
     (item.enhancement_level ? '<span class="badge gold">+' + item.enhancement_level + '</span>' : '') +
-    (item.selected ? '<span class="badge gold">Đang đeo</span>' : '') + '</div>' +
+    (item.selected ? '<span class="badge gold">Đang đeo</span>' : '') +
+    (item.owned && item.bound ? '<span class="badge bad">🔒 Khóa</span>' : '') +
+    (item.owned && item.unbound ? '<span class="badge ok">Không khóa</span>' : '') + '</div>' +
     '<h4 class="rarity-' + esc(item.rarity || 'common') + '">' + esc(item.display_name) + '</h4>' +
     '<p>' + esc(item.description) + '</p>' +
     '<div class="item-stats">' + esc(statsLabel(item.stats)) +
@@ -1633,7 +2049,11 @@ function renderCompanions() {
             '<select data-wing-stones="' + esc(item.id) + '">' +
             [1, 3, 5, 10].map((n) => '<option value="' + n + '"' + (n === 5 ? ' selected' : '') + '>' + n + ' đá</option>').join('') +
             '</select></label><button class="btn" data-wing-enhance="' + esc(item.id) + '">Đập cánh +N</button></div>'
-          : '<span class="badge gold">Đã +' + c.max_enhancement + ' tối đa</span>')
+          : '<span class="badge gold">Đã +' + c.max_enhancement + ' tối đa</span>') +
+        '<div style="margin-top:.4rem">' +
+        sellButtonHtml(item.id, item.display_name, item.unbound ? 1 : 0,
+          item.enhancement_level || 0,
+          item.selected && !item.bound ? 'Đang đeo — tháo trước khi bán' : '') + '</div>'
       : '<button class="btn btn-primary" data-buy-companion="' + esc(item.id) + '">Mua · ' + priceText(item) + '</button>') +
     '</div>';
 
@@ -1655,7 +2075,15 @@ function renderCompanions() {
     '<button class="btn btn-primary" data-hatch="1"' + (c.pet_eggs < 1 ? ' disabled' : '') + '>Ấp 1 trứng</button>' +
     '<button class="btn" data-hatch="5"' + (c.pet_eggs < 5 ? ' disabled' : '') + '>Ấp 5 trứng</button>' +
     '<button class="btn" data-buy-companion="pet_egg">Mua trứng · ◆ ' + c.egg_price_gems + ' kim cương</button>' +
-    '</div><div id="hatchResult"></div></div>' +
+    sellButtonHtml('pet_egg', 'Trứng pet bí ẩn',
+      Math.max(0, (c.pet_eggs || 0) - (c.bound_pet_eggs || 0)), 0, '') +
+    '</div>' +
+    ((c.bound_pet_eggs || 0)
+      ? '<p class="muted small">Trong đó 🔒 khóa x' + c.bound_pet_eggs +
+        ' (mua shop/quà — không bán được), không khóa x' +
+        Math.max(0, (c.pet_eggs || 0) - (c.bound_pet_eggs || 0)) + ' (rao bán được). Ấp trứng dùng trứng khóa trước.</p>'
+      : '') +
+    '<div id="hatchResult"></div></div>' +
     '<h3 style="margin:1rem 0 .6rem">Pet đồng hành</h3><div class="cards-grid">' +
     c.pets.map(petCard).join('') + '</div>' +
     '<h3 style="margin:1rem 0 .6rem">Thú cưỡi</h3><div class="cards-grid">' +
@@ -1664,6 +2092,7 @@ function renderCompanions() {
     c.wings.map(wingCard).join('') + '</div></div>';
 
   const root = $('companionsContent');
+  bindSellButtons(root);
   root.querySelectorAll('[data-hatch]').forEach((b) => {
     b.onclick = async () => {
       b.disabled = true;

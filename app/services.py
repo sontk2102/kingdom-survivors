@@ -9,7 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import config
-from .models import Announcement, AuditLog, GameConfig, GameRun, PlayerProfile, User
+from .models import (
+    Announcement, AuditLog, GameConfig, GameRun, MarketListing,
+    MarketTransaction, PlayerProfile, User,
+)
 from .security import DISABLED_PASSWORD_HASH, hash_password
 
 # ------------------------------------------------------------------- config
@@ -292,6 +295,15 @@ def default_save_data() -> dict:
         "owned_effects": [],
         "selected_effect": None,
         "inventory": {},
+        # Đồ KHÓA (bound): mua shop/quà điểm danh/seed full — không bán
+        # được trên chợ. inventory là TỔNG số lượng; bound_inventory là
+        # phần khóa trong đó, phần còn lại là không khóa (bán được).
+        # Dữ liệu cũ không có các khóa này -> coi như không khóa hết.
+        "bound_inventory": {},
+        "bound_pet_eggs": 0,
+        "bound_enhancement_stones": 0,
+        "bound_wings": [],
+        "unbound_wings": [],
         "equipment": {slot: None for slot in EQUIPMENT_SLOTS},
         "map_progress": {},
         "character_class": None,
@@ -370,6 +382,15 @@ def ensure_save_data(profile: PlayerProfile) -> dict:
         for item_id, count in inventory.items()
         if item_id in CATALOG_BY_ID and _safe_int(count) > 0
     }
+    bound_inv = data.get("bound_inventory")
+    if not isinstance(bound_inv, dict):
+        bound_inv = {}
+    data["bound_inventory"] = {
+        item_id: min(_safe_int(count), data["inventory"].get(item_id, 0))
+        for item_id, count in bound_inv.items()
+        if item_id in CATALOG_BY_ID
+        and min(_safe_int(count), data["inventory"].get(item_id, 0)) > 0
+    }
     equipment = data.get("equipment")
     if not isinstance(equipment, dict):
         equipment = {}
@@ -391,6 +412,9 @@ def ensure_save_data(profile: PlayerProfile) -> dict:
     loadout = data.get("skill_loadout")
     data["skill_loadout"] = [sid for sid in loadout if sid in SKILL_BY_ID] if isinstance(loadout, list) else []
     data["enhancement_stones"] = _safe_int(data.get("enhancement_stones", 0))
+    data["bound_enhancement_stones"] = min(
+        _safe_int(data.get("bound_enhancement_stones", 0)),
+        data["enhancement_stones"])
     enhancements = data.get("enhancements")
     if not isinstance(enhancements, dict):
         enhancements = {}
@@ -417,10 +441,21 @@ def ensure_save_data(profile: PlayerProfile) -> dict:
     if data.get("selected_pet") is not None and data.get("selected_pet") not in clean_pets:
         data["selected_pet"] = next(iter(clean_pets), None)
     data["pet_eggs"] = _safe_int(data.get("pet_eggs", 0))
+    data["bound_pet_eggs"] = min(
+        _safe_int(data.get("bound_pet_eggs", 0)), data["pet_eggs"])
     data["owned_mounts"] = [m for m in (data.get("owned_mounts") or []) if m in MOUNT_IDS]
     if data.get("selected_mount") is not None and data.get("selected_mount") not in data["owned_mounts"]:
         data["selected_mount"] = data["owned_mounts"][0] if data["owned_mounts"] else None
-    data["owned_wings"] = [w for w in (data.get("owned_wings") or []) if w in WING_IDS]
+    owned_wings = [w for w in (data.get("owned_wings") or []) if w in WING_IDS]
+    bound_wings = [w for w in (data.get("bound_wings") or []) if w in WING_IDS]
+    unbound_wings = [w for w in (data.get("unbound_wings") or []) if w in WING_IDS]
+    # Cánh có trong owned nhưng chưa phân loại (dữ liệu cũ) -> không khóa.
+    for wing_id in owned_wings:
+        if wing_id not in bound_wings and wing_id not in unbound_wings:
+            unbound_wings.append(wing_id)
+    data["bound_wings"] = bound_wings
+    data["unbound_wings"] = unbound_wings
+    data["owned_wings"] = list(dict.fromkeys(bound_wings + unbound_wings + owned_wings))
     if data.get("selected_wing") is not None and data.get("selected_wing") not in data["owned_wings"]:
         data["selected_wing"] = data["owned_wings"][0] if data["owned_wings"] else None
     wing_enh = data.get("wing_enhancements")
@@ -909,6 +944,11 @@ def shop_payload(profile: PlayerProfile) -> dict:
         "owned_effects": list(data["owned_effects"]),
         "selected_effect": data["selected_effect"],
         "inventory": dict(data["inventory"]),
+        "bound_inventory": dict(data["bound_inventory"]),
+        "bound_pet_eggs": data["bound_pet_eggs"],
+        "bound_enhancement_stones": data["bound_enhancement_stones"],
+        "bound_wings": list(data["bound_wings"]),
+        "unbound_wings": list(data["unbound_wings"]),
         "equipment": dict(data["equipment"]),
         "equipment_stats": equipment_stats(data),
         "weapon_type": equipped_weapon_type(data),
@@ -939,7 +979,10 @@ def inventory_payload(profile: PlayerProfile) -> dict:
     for item_id, count in sorted(data["inventory"].items()):
         item = CATALOG_BY_ID[item_id]
         level = enhancement_level(data, item_id)
+        bound_count = _safe_int(data["bound_inventory"].get(item_id, 0))
         entry = {**copy.deepcopy(item), "count": count,
+                 "bound_count": bound_count,
+                 "unbound_count": max(0, count - bound_count),
                  "enhancement_level": level,
                  "display_name": item_display_name(data, item),
                  "equipped": data["equipment"].get(item.get("slot")) == item_id}
@@ -953,6 +996,15 @@ def inventory_payload(profile: PlayerProfile) -> dict:
         items.append(entry)
     return {
         "inventory": dict(data["inventory"]),
+        "bound_inventory": dict(data["bound_inventory"]),
+        "pet_eggs": data["pet_eggs"],
+        "bound_pet_eggs": data["bound_pet_eggs"],
+        "unbound_pet_eggs": max(0, data["pet_eggs"] - data["bound_pet_eggs"]),
+        "bound_enhancement_stones": data["bound_enhancement_stones"],
+        "unbound_enhancement_stones": max(
+            0, data["enhancement_stones"] - data["bound_enhancement_stones"]),
+        "bound_wings": list(data["bound_wings"]),
+        "unbound_wings": list(data["unbound_wings"]),
         "items": items,
         "equipment": dict(data["equipment"]),
         "equipment_stats": equipment_stats(data),
@@ -1114,12 +1166,16 @@ def grant_loot(profile: PlayerProfile, save: dict, loot: list[dict]) -> None:
             save["pet_eggs"] = _safe_int(save.get("pet_eggs", 0)) + int(entry.get("amount", 1))
         elif entry["kind"] == "wing" and entry.get("item_id") in WING_IDS:
             wing_id = entry["item_id"]
-            if wing_id in save.get("owned_wings", []):
-                # Cánh trùng đổi thành đá + kim cương.
+            if wing_id in save.get("unbound_wings", []):
+                # Đã có bản KHÔNG KHÓA: cánh trùng đổi thành đá + kim cương.
                 save["enhancement_stones"] = _safe_int(save.get("enhancement_stones", 0)) + 10
                 save["gems"] = _safe_int(save.get("gems", 0)) + 15
             else:
-                save.setdefault("owned_wings", []).append(wing_id)
+                # Loot boss là đồ KHÔNG KHÓA (bán được trên chợ), kể cả
+                # khi đã có bản khóa mua từ shop.
+                save.setdefault("unbound_wings", []).append(wing_id)
+                if wing_id not in save.setdefault("owned_wings", []):
+                    save["owned_wings"].append(wing_id)
                 if not save.get("selected_wing"):
                     save["selected_wing"] = wing_id
         elif entry["kind"] == "item" and entry.get("item_id") in CATALOG_BY_ID:
@@ -1268,6 +1324,11 @@ def profile_payload(profile: PlayerProfile) -> dict:
             "owned_effects": list(data["owned_effects"]),
             "selected_effect": data["selected_effect"],
             "inventory": dict(data["inventory"]),
+            "bound_inventory": dict(data["bound_inventory"]),
+            "bound_pet_eggs": data["bound_pet_eggs"],
+            "bound_enhancement_stones": data["bound_enhancement_stones"],
+            "bound_wings": list(data["bound_wings"]),
+            "unbound_wings": list(data["unbound_wings"]),
             "equipment": dict(data["equipment"]),
             "equipment_stats": equipment_stats(data),
             "weapon_type": equipped_weapon_type(data),
@@ -1562,6 +1623,8 @@ def companions_payload(profile: PlayerProfile, save: dict | None = None) -> dict
         level = wing_enhancement_level(save, wing_id)
         entry = {**copy.deepcopy(item),
                  "owned": wing_id in save["owned_wings"],
+                 "bound": wing_id in save["bound_wings"],
+                 "unbound": wing_id in save["unbound_wings"],
                  "selected": save.get("selected_wing") == wing_id,
                  "enhancement_level": level,
                  "display_name": item["name"] + (f" +{level}" if level else ""),
@@ -1579,6 +1642,13 @@ def companions_payload(profile: PlayerProfile, save: dict | None = None) -> dict
         "pets": [pet_payload_entry(save, pet) for pet in PETS],
         "selected_pet": selected_pet,
         "pet_eggs": save["pet_eggs"],
+        "bound_pet_eggs": save["bound_pet_eggs"],
+        "unbound_pet_eggs": max(0, save["pet_eggs"] - save["bound_pet_eggs"]),
+        "bound_enhancement_stones": save["bound_enhancement_stones"],
+        "unbound_enhancement_stones": max(
+            0, save["enhancement_stones"] - save["bound_enhancement_stones"]),
+        "bound_wings": list(save["bound_wings"]),
+        "unbound_wings": list(save["unbound_wings"]),
         "egg_price_gems": PET_EGG_PRICE_GEMS,
         "egg_rarity_weights": dict(PET_EGG_RARITY_WEIGHTS),
         "mounts": mounts,
@@ -1604,6 +1674,9 @@ def hatch_pet_egg(save: dict, rng=None) -> dict:
     if _safe_int(save.get("pet_eggs", 0)) <= 0:
         raise ValueError("Bạn không còn trứng pet nào. Mua trứng bằng kim cương hoặc săn boss để rơi trứng.")
     save["pet_eggs"] -= 1
+    # Tiêu hao đồ KHÓA trước để giữ đồ không khóa bán được trên chợ.
+    if _safe_int(save.get("bound_pet_eggs", 0)) > 0:
+        save["bound_pet_eggs"] -= 1
     total = sum(PET_EGG_RARITY_WEIGHTS.values())
     roll = rng.random() * total
     rarity = "common"
@@ -1900,6 +1973,444 @@ def tower_rewards(floor: int, kills: int) -> dict:
     }
 
 
+# =====================================================================
+# CHỢ THẾ GIỚI — rao bán đồ giữa người chơi (ký gửi, phí 5%, hạn 7 ngày)
+# =====================================================================
+MARKET_FEE_PCT = 5
+MARKET_MAX_ACTIVE_LISTINGS = 20
+MARKET_LISTING_DAYS = 7
+MARKET_PRICE_LIMITS = {"gold": (1, 10_000_000), "gems": (1, 100_000)}
+MARKET_CATEGORIES = {
+    "weapon": "Vũ khí", "armor": "Giáp", "charm": "Bùa",
+    "consumable": "Tiêu hao", "egg": "Trứng pet", "wing": "Cánh",
+    "stone": "Đá cường hóa",
+}
+# Đá cường hóa không nằm trong SHOP_CATALOG (shop bán theo gói x5 cộng
+# thẳng vào save_data.enhancement_stones) nên định nghĩa riêng cho chợ.
+MARKET_STONE_ITEM = {
+    "id": "enhancement_stone", "kind": "material", "name": "Đá cường hóa",
+    "description": "Đá dùng để đập trang bị/cánh lên +N. Kiếm từ phó bản Săn Boss.",
+    "rarity": "rare",
+}
+
+
+def market_item_info(item_id: str) -> dict | None:
+    """Thông tin hiển thị của món bán được trên chợ; None nếu không bán được.
+
+    Bán được: trang bị (vũ khí/giáp/bùa), tiêu hao, trứng pet, cánh,
+    đá cường hóa. Không bán pet/thú cưỡi/skin/hiệu ứng/nâng cấp.
+    """
+    if item_id == "enhancement_stone":
+        item = dict(MARKET_STONE_ITEM)
+        category, icon = "stone", "⛏"
+    else:
+        catalog_item = CATALOG_BY_ID.get(item_id)
+        if catalog_item is None:
+            return None
+        item = copy.deepcopy(catalog_item)
+        kind = item.get("kind")
+        if kind == "equipment":
+            category = item.get("slot")  # weapon|armor|charm
+            icon = {"sword": "⚔", "bow": "🏹", "staff": "🔮"}.get(
+                item.get("weapon_type"), "🛡" if category == "armor" else "✨")
+        elif kind == "consumable":
+            category, icon = "consumable", "🧪"
+        elif kind == "wing":
+            category, icon = "wing", "🪽"
+        elif item_id == "pet_egg":
+            category, icon = "egg", "🥚"
+        else:
+            return None
+    rarity = item.get("rarity") or "common"
+    return {
+        "id": item["id"], "name": item["name"],
+        "description": item.get("description", ""),
+        "kind": item.get("kind"), "category": category,
+        "category_label": MARKET_CATEGORIES.get(category, category),
+        "icon": icon, "rarity": rarity,
+        "rarity_label": RARITY_INFO.get(rarity, {}).get("label", rarity),
+        "rarity_color": RARITY_INFO.get(rarity, {}).get("color", "#4ade80"),
+        "slot": item.get("slot"), "weapon_type": item.get("weapon_type"),
+        "base_stats": dict(item.get("stats") or {}),
+        "heal_pct": item.get("heal_pct"),
+    }
+
+
+def market_owned_count(save: dict, item_id: str) -> int:
+    if item_id == "enhancement_stone":
+        return _safe_int(save.get("enhancement_stones", 0))
+    if item_id == "pet_egg":
+        return _safe_int(save.get("pet_eggs", 0))
+    item = CATALOG_BY_ID.get(item_id)
+    if item is not None and item.get("kind") == "wing":
+        return 1 if item_id in (save.get("owned_wings") or []) else 0
+    return _safe_int((save.get("inventory") or {}).get(item_id, 0))
+
+
+def market_bound_count(save: dict, item_id: str) -> int:
+    """Số lượng KHÓA (không bán được) của một món bán được trên chợ."""
+    if item_id == "enhancement_stone":
+        return min(_safe_int(save.get("bound_enhancement_stones", 0)),
+                   _safe_int(save.get("enhancement_stones", 0)))
+    if item_id == "pet_egg":
+        return min(_safe_int(save.get("bound_pet_eggs", 0)),
+                   _safe_int(save.get("pet_eggs", 0)))
+    item = CATALOG_BY_ID.get(item_id)
+    if item is not None and item.get("kind") == "wing":
+        return 1 if item_id in (save.get("bound_wings") or []) else 0
+    return min(_safe_int((save.get("bound_inventory") or {}).get(item_id, 0)),
+               _safe_int((save.get("inventory") or {}).get(item_id, 0)))
+
+
+def market_unbound_count(save: dict, item_id: str) -> int:
+    """Số lượng KHÔNG KHÓA (rao bán được). Cánh tính theo bản không khóa."""
+    item = CATALOG_BY_ID.get(item_id)
+    if item is not None and item.get("kind") == "wing":
+        return 1 if item_id in (save.get("unbound_wings") or []) else 0
+    return max(0, market_owned_count(save, item_id)
+               - market_bound_count(save, item_id))
+
+
+def add_bound_item(save: dict, item_id: str, quantity: int) -> None:
+    """Cộng đồ KHÓA (mua shop, quà điểm danh/sự kiện, seed acc full)."""
+    if quantity <= 0:
+        return
+    if item_id == "enhancement_stone":
+        save["enhancement_stones"] = _safe_int(save.get("enhancement_stones", 0)) + quantity
+        save["bound_enhancement_stones"] = _safe_int(
+            save.get("bound_enhancement_stones", 0)) + quantity
+    elif item_id == "pet_egg":
+        save["pet_eggs"] = _safe_int(save.get("pet_eggs", 0)) + quantity
+        save["bound_pet_eggs"] = _safe_int(save.get("bound_pet_eggs", 0)) + quantity
+    else:
+        item = CATALOG_BY_ID.get(item_id)
+        if item is not None and item.get("kind") == "wing":
+            if item_id not in save.setdefault("bound_wings", []):
+                save["bound_wings"].append(item_id)
+            if item_id not in save.setdefault("owned_wings", []):
+                save["owned_wings"].append(item_id)
+        else:
+            save["inventory"][item_id] = _safe_int(
+                save["inventory"].get(item_id, 0)) + quantity
+            save.setdefault("bound_inventory", {})[item_id] = _safe_int(
+                save["bound_inventory"].get(item_id, 0)) + quantity
+
+
+def spend_bound_first(save: dict, item_id: str, quantity: int = 1) -> None:
+    """Ghi nhận tiêu hao: trừ phần KHÓA trước, giữ đồ không khóa để bán.
+
+    Chỉ trừ bộ đếm khóa; tổng số lượng do caller trừ như cũ.
+    """
+    if quantity <= 0:
+        return
+    if item_id == "enhancement_stone":
+        save["bound_enhancement_stones"] = max(
+            0, _safe_int(save.get("bound_enhancement_stones", 0)) - quantity)
+    elif item_id == "pet_egg":
+        save["bound_pet_eggs"] = max(
+            0, _safe_int(save.get("bound_pet_eggs", 0)) - quantity)
+    else:
+        bound = save.setdefault("bound_inventory", {})
+        remaining = _safe_int(bound.get(item_id, 0)) - quantity
+        if remaining > 0:
+            bound[item_id] = remaining
+        else:
+            bound.pop(item_id, None)
+
+
+def market_enhancement_of(save: dict, item_id: str) -> int:
+    item = CATALOG_BY_ID.get(item_id)
+    if item is None:
+        return 0
+    if item.get("kind") == "wing":
+        return wing_enhancement_level(save, item_id)
+    if item.get("kind") == "equipment":
+        return enhancement_level(save, item_id)
+    return 0
+
+
+def _market_scaled_stats(info: dict, enhancement_level_value: int) -> dict:
+    multiplier = 1 + ENHANCEMENT_STAT_BONUS * max(0, enhancement_level_value)
+    return {key: round(value * multiplier, 2)
+            for key, value in (info.get("base_stats") or {}).items()}
+
+
+def market_deduct_item(save: dict, item_id: str, quantity: int) -> int:
+    """Trừ đồ KHÔNG KHÓA khỏi túi khi ký gửi; trả cấp đập +N ghi vào tin.
+
+    Đồ KHÓA không bán được. Raise ValueError (tiếng Việt) nếu phần
+    không khóa không đủ / đồ đang mặc duy nhất.
+    Hệ đập là theo LOẠI đồ: bán hết số lượng đang có thì cấp đập chuyển
+    theo tin (xóa khỏi người bán); còn giữ lại ít nhất 1 món thì cấp đập
+    vẫn ở lại với món còn lại.
+    """
+    info = market_item_info(item_id)
+    if info is None:
+        raise ValueError("Món này không rao bán được trên chợ thế giới")
+    owned = market_owned_count(save, item_id)
+    bound = market_bound_count(save, item_id)
+    unbound = market_unbound_count(save, item_id)
+    if unbound < quantity:
+        if bound > 0 and owned >= quantity:
+            raise ValueError(
+                f"{info['name']} của bạn có {bound} món KHÓA (mua shop/quà/seed — "
+                f"không bán được) và {unbound} món không khóa; "
+                f"chỉ rao bán được tối đa {unbound} món không khóa")
+        raise ValueError(
+            f"Bạn chỉ có {unbound} x {info['name']} không khóa "
+            f"(tổng {owned}, khóa {bound}), không đủ {quantity} để rao bán")
+    level = market_enhancement_of(save, item_id)
+    category = info["category"]
+    if category in EQUIPMENT_SLOTS:
+        equipped_id = (save.get("equipment") or {}).get(category)
+        # Đang mặc coi như mặc bản KHÓA trước: còn bản khóa thì bán hết
+        # phần không khóa vẫn được. Chỉ chặn khi món đang mặc là bản
+        # không khóa duy nhất còn lại.
+        if equipped_id == item_id and bound == 0 and quantity >= owned:
+            raise ValueError(
+                f"{info['name']} đang được trang bị và là món duy nhất — "
+                "hãy tháo trang bị trước khi rao bán")
+        remaining = owned - quantity
+        if remaining > 0:
+            save["inventory"][item_id] = remaining
+        else:
+            save["inventory"].pop(item_id, None)
+            save["enhancements"].pop(item_id, None)
+    elif category == "wing":
+        if save.get("selected_wing") == item_id and bound == 0:
+            raise ValueError(
+                f"{info['name']} đang được đeo — hãy tháo cánh (chọn cánh khác) "
+                "trước khi rao bán")
+        save["unbound_wings"] = [w for w in save["unbound_wings"] if w != item_id]
+        if bound == 0:
+            save["owned_wings"] = [w for w in save["owned_wings"] if w != item_id]
+            save["wing_enhancements"].pop(item_id, None)
+    elif category == "egg":
+        save["pet_eggs"] = owned - quantity
+    elif category == "stone":
+        save["enhancement_stones"] = owned - quantity
+    else:  # consumable
+        remaining = owned - quantity
+        if remaining > 0:
+            save["inventory"][item_id] = remaining
+        else:
+            save["inventory"].pop(item_id, None)
+    return level
+
+
+def market_grant_item(save: dict, item_id: str, quantity: int,
+                      enhancement_level_value: int = 0) -> None:
+    """Cộng đồ KHÔNG KHÓA vào túi (mua chợ/hủy/hết hạn/admin gỡ).
+
+    Đồ mua từ chợ vẫn không khóa, bán lại được. Cấp đập nhận =
+    max(cấp của tin, cấp người nhận đã có cho món đó). Cánh nhận bản
+    không khóa riêng, kể cả khi đã có bản khóa.
+    """
+    info = market_item_info(item_id)
+    if info is None or quantity <= 0:
+        return
+    category = info["category"]
+    level = max(0, min(MAX_ENHANCEMENT, _safe_int(enhancement_level_value)))
+    if category in EQUIPMENT_SLOTS:
+        save["inventory"][item_id] = _safe_int(
+            save["inventory"].get(item_id, 0)) + quantity
+        merged = max(level, enhancement_level(save, item_id))
+        if merged > 0:
+            save["enhancements"][item_id] = merged
+    elif category == "wing":
+        if item_id not in save.setdefault("unbound_wings", []):
+            save["unbound_wings"].append(item_id)
+        if item_id not in save["owned_wings"]:
+            save["owned_wings"] = list(save["owned_wings"]) + [item_id]
+        merged = max(level, wing_enhancement_level(save, item_id))
+        if merged > 0:
+            save["wing_enhancements"][item_id] = merged
+    elif category == "egg":
+        save["pet_eggs"] = _safe_int(save.get("pet_eggs", 0)) + quantity
+    elif category == "stone":
+        save["enhancement_stones"] = _safe_int(
+            save.get("enhancement_stones", 0)) + quantity
+    else:  # consumable
+        save["inventory"][item_id] = _safe_int(
+            save["inventory"].get(item_id, 0)) + quantity
+
+
+def market_fee(total_price: int) -> int:
+    return (max(0, int(total_price)) * MARKET_FEE_PCT) // 100
+
+
+def _market_now(now: datetime | None = None) -> datetime:
+    now = now or datetime.now(timezone.utc)
+    return now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+
+
+def _market_aware(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def market_listing_payload(listing, seller: User | None = None,
+                           viewer_id: int | None = None,
+                           now: datetime | None = None) -> dict:
+    info = market_item_info(listing.item_id) or {
+        "id": listing.item_id, "name": listing.item_id, "description": "",
+        "kind": None, "category": listing.category,
+        "category_label": MARKET_CATEGORIES.get(listing.category, listing.category),
+        "icon": "📦", "rarity": "common", "rarity_label": "Xanh lá",
+        "rarity_color": "#4ade80", "slot": None, "weapon_type": None,
+        "base_stats": {}, "heal_pct": None,
+    }
+    level = _safe_int(listing.enhancement_level)
+    expires_at = _market_aware(listing.expires_at)
+    seconds_left = None
+    if expires_at is not None:
+        seconds_left = max(0, int((expires_at - _market_now(now)).total_seconds()))
+    total = int(listing.unit_price) * int(listing.quantity)
+    return {
+        "id": listing.id,
+        "item_id": listing.item_id,
+        "item": {**info, "stats": _market_scaled_stats(info, level)},
+        "display_name": info["name"] + (f" +{level}" if level else ""),
+        "category": listing.category,
+        "category_label": info["category_label"],
+        "quantity": int(listing.quantity),
+        "enhancement_level": level,
+        "currency": listing.currency,
+        "unit_price": int(listing.unit_price),
+        "total_price": total,
+        "fee_preview": market_fee(total),
+        "seller_received_preview": total - market_fee(total),
+        "status": listing.status,
+        "is_mine": viewer_id is not None and viewer_id == listing.seller_id,
+        "seller": {
+            "id": listing.seller_id,
+            "username": seller.username if seller else "",
+            "display_name": seller.display_name if seller else "Người chơi",
+            "avatar_color": seller.avatar_color if seller else "#7c3aed",
+            "is_demo": bool(seller.is_demo) if seller else False,
+        },
+        "created_at": _iso(listing.created_at),
+        "expires_at": _iso(listing.expires_at),
+        "seconds_remaining": seconds_left,
+        "sold_at": _iso(listing.sold_at),
+    }
+
+
+def market_transaction_payload(tx, viewer_id: int | None = None) -> dict:
+    info = market_item_info(tx.item_id)
+    level = _safe_int(tx.enhancement_level)
+    name = info["name"] if info else tx.item_id
+    role = None
+    if viewer_id is not None:
+        if viewer_id == tx.buyer_id:
+            role = "bought"
+        elif viewer_id == tx.seller_id:
+            role = "sold"
+    return {
+        "id": tx.id,
+        "listing_id": tx.listing_id,
+        "item_id": tx.item_id,
+        "item": ({**info, "stats": _market_scaled_stats(info, level)}
+                 if info else None),
+        "display_name": name + (f" +{level}" if level else ""),
+        "quantity": int(tx.quantity),
+        "enhancement_level": level,
+        "currency": tx.currency,
+        "unit_price": int(tx.unit_price),
+        "total_price": int(tx.total_price),
+        "fee": int(tx.fee),
+        "seller_received": int(tx.seller_received),
+        "role": role,
+        "seller": {"id": tx.seller_id, "username": tx.seller_username,
+                   "display_name": tx.seller_display_name},
+        "buyer": {"id": tx.buyer_id, "username": tx.buyer_username,
+                  "display_name": tx.buyer_display_name},
+        "created_at": _iso(tx.created_at),
+    }
+
+
+def _market_lock(stmt, db: Session):
+    """Khóa dòng khi DB hỗ trợ (PostgreSQL); SQLite test bỏ qua."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name != "sqlite":
+        return stmt.with_for_update()
+    return stmt
+
+
+def expire_market_listings(db: Session, now: datetime | None = None) -> int:
+    """Xử lý lười tin hết hạn: trả đồ về túi người bán, status=expired.
+
+    Chỉ flush, caller tự commit. Trả số tin đã hết hạn.
+    """
+    now = _market_now(now)
+    stmt = _market_lock(
+        select(MarketListing).where(
+            MarketListing.status == "active",
+            MarketListing.expires_at <= now,
+        ).order_by(MarketListing.id.asc()),
+        db,
+    )
+    expired = db.scalars(stmt).all()
+    for listing in expired:
+        seller = db.get(User, listing.seller_id)
+        if seller is not None and seller.profile is not None:
+            save = ensure_save_data(seller.profile)
+            market_grant_item(save, listing.item_id, listing.quantity,
+                              listing.enhancement_level)
+            seller.profile.save_data = save
+        listing.status = "expired"
+    if expired:
+        db.flush()
+    return len(expired)
+
+
+# Tin rao mẫu của demo players để chợ không trống khi mới mở.
+# (seed_key, username demo, item_id, quantity, +N, currency, unit_price)
+MARKET_DEMO_LISTINGS = [
+    ("demo-market-sword-knight", "demo_arthur", "weapon_sword_knight", 1, 5, "gold", 4500),
+    ("demo-market-bow-storm", "demo_kai", "weapon_bow_storm", 1, 7, "gems", 180),
+    ("demo-market-staff-crystal", "demo_luna", "weapon_staff_crystal", 1, 3, "gold", 3200),
+    ("demo-market-sword-kings", "demo_arthur", "weapon_sword_kings", 1, 10, "gems", 650),
+    ("demo-market-armor-dragon", "demo_arthur", "armor_dragon", 1, 8, "gems", 260),
+    ("demo-market-charm-wind", "demo_mira", "charm_wind", 1, 4, "gold", 2600),
+    ("demo-market-potion-greater", "demo_mira", "potion_greater", 10, 0, "gold", 150),
+    ("demo-market-potion-elixir", "demo_luna", "potion_elixir", 5, 0, "gems", 18),
+    ("demo-market-pet-egg", "demo_kai", "pet_egg", 3, 0, "gems", 65),
+    ("demo-market-wing-frost", "demo_luna", "wing_frost", 1, 6, "gems", 180),
+    ("demo-market-stones", "demo_kai", "enhancement_stone", 50, 0, "gold", 120),
+]
+
+
+def seed_market_demo(db: Session) -> None:
+    """Seed tin rao mẫu từ demo players, idempotent theo seed_key.
+
+    Tin mẫu còn active thì gia hạn thêm 7 ngày mỗi lần seed (server
+    restart) để chợ không trống; tin đã bán/hết hạn không tạo lại.
+    Đồ mẫu không trừ túi demo; mua tin demo tiền về demo player.
+    """
+    now = _market_now()
+    for seed_key, username, item_id, quantity, level, currency, unit_price in \
+            MARKET_DEMO_LISTINGS:
+        existing = db.scalar(
+            select(MarketListing).where(MarketListing.seed_key == seed_key))
+        if existing is not None:
+            if existing.status == "active":
+                existing.expires_at = now + timedelta(days=MARKET_LISTING_DAYS)
+            continue
+        seller = db.scalar(select(User).where(User.username == username))
+        info = market_item_info(item_id)
+        if seller is None or info is None:
+            continue
+        db.add(MarketListing(
+            seller_id=seller.id, item_id=item_id, category=info["category"],
+            quantity=quantity, enhancement_level=level, currency=currency,
+            unit_price=unit_price, status="active", seed_key=seed_key,
+            created_at=now, expires_at=now + timedelta(days=MARKET_LISTING_DAYS),
+        ))
+    db.flush()
+
+
 # --------------------------------------------------------------------- seed
 DEMO_PLAYERS = [
     # username, display_name, color, best_score, best_wave, total_kills, runs[(score,wave,kills,dur,gold,towers,boss,won)]
@@ -1977,6 +2488,12 @@ def full_save_data(class_id: str = "fighter") -> dict:
     data["owned_mounts"] = list(MOUNT_IDS)
     data["selected_mount"] = "mount_dragon"
     data["owned_wings"] = list(WING_IDS)
+    # Đồ seed acc full là đồ KHÓA (không rao bán được trên chợ).
+    data["bound_inventory"] = dict(data["inventory"])
+    data["bound_pet_eggs"] = data["pet_eggs"]
+    data["bound_enhancement_stones"] = data["enhancement_stones"]
+    data["bound_wings"] = list(WING_IDS)
+    data["unbound_wings"] = []
     data["selected_wing"] = "wing_dragon"
     data["wing_enhancements"] = {wing_id: MAX_ENHANCEMENT for wing_id in WING_IDS}
     data["enhancements"] = {**data["enhancements"]}
@@ -2098,6 +2615,7 @@ def seed_defaults(db: Session) -> None:
         demo_save["owned_mounts"] = [mount_id]
         demo_save["selected_mount"] = mount_id
         demo_save["owned_wings"] = [wing_id]
+        demo_save["bound_wings"] = [wing_id]
         demo_save["selected_wing"] = wing_id
         demo_save["arena"] = {"rating": rating, "wins": 40, "losses": 18,
                               "date": None, "matches_today": 0}
@@ -2114,5 +2632,6 @@ def seed_defaults(db: Session) -> None:
                 score=score, wave=wave, kills=kills, duration_seconds=dur,
                 gold_earned=gold, towers_built=towers, boss_kills=boss, won=won,
             ))
+    seed_market_demo(db)
     seed_full_account(db)
     db.commit()

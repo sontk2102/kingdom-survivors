@@ -21,7 +21,8 @@ from .database import get_db, init_db
 from .models import (
     Announcement, ArenaMatch, AuditLog, GameConfig, GameRun, Guild,
     GuildBossState, GuildChatMessage, GuildJoinRequest, GuildMember,
-    PlayerProfile, User, WorldBossDamage, WorldBossEvent,
+    MarketListing, MarketTransaction, PlayerProfile, User,
+    WorldBossDamage, WorldBossEvent,
 )
 from .schemas import (
     AdminUserPatchRequest,
@@ -46,6 +47,8 @@ from .schemas import (
     EnhanceRequest,
     EquipRequest,
     LoginRequest,
+    MarketBuyRequest,
+    MarketListingCreateRequest,
     ProfilePatchRequest,
     PurchaseRequest,
     RegisterRequest,
@@ -580,8 +583,10 @@ def purchase(
             save["selected_effect"] = item["id"]
     elif kind == "material":
         _spend(profile, save, item, item["prices"][0])
-        save["enhancement_stones"] += int(item.get("stone_amount", 0))
-        save["pet_eggs"] += int(item.get("egg_amount", 0))
+        # Mua trong shop là đồ KHÓA (không rao bán được trên chợ).
+        services.add_bound_item(save, "enhancement_stone",
+                                int(item.get("stone_amount", 0)))
+        services.add_bound_item(save, "pet_egg", int(item.get("egg_amount", 0)))
     elif kind == "mount":
         if item["id"] in save["owned_mounts"]:
             save["selected_mount"] = item["id"]
@@ -594,11 +599,11 @@ def purchase(
             save["selected_wing"] = item["id"]
         else:
             _spend(profile, save, item, item["prices"][0])
-            save["owned_wings"] = list(save["owned_wings"]) + [item["id"]]
+            services.add_bound_item(save, item["id"], 1)  # cánh mua shop: KHÓA
             save["selected_wing"] = item["id"]
     elif kind in ("equipment", "consumable"):
         _spend(profile, save, item, item["prices"][0])
-        save["inventory"][item["id"]] = save["inventory"].get(item["id"], 0) + 1
+        services.add_bound_item(save, item["id"], 1)  # mua shop: KHÓA
         # Trang bị mua lần đầu tự mặc nếu hợp lớp nhân vật (vũ khí phải
         # đúng loại của lớp; chưa chọn lớp thì không tự mặc vũ khí).
         if kind == "equipment" and not save["equipment"].get(item["slot"]):
@@ -751,6 +756,7 @@ def consume_item(
     save = services.ensure_save_data(profile)
     if save["inventory"].get(item["id"], 0) <= 0:
         raise HTTPException(status_code=400, detail="Bạn không còn vật phẩm này")
+    services.spend_bound_first(save, item["id"], 1)
     remaining = save["inventory"][item["id"]] - 1
     if remaining > 0:
         save["inventory"][item["id"]] = remaining
@@ -921,6 +927,7 @@ def enhance_item(
             status_code=400,
             detail=f"Không đủ đá cường hóa (có {save['enhancement_stones']}, cần {payload.stones}). "
                    "Đi phó bản Săn Boss để kiếm đá.")
+    services.spend_bound_first(save, "enhancement_stone", payload.stones)
     save["enhancement_stones"] -= payload.stones
     result = services.roll_enhancement(current, payload.stones)
     enh_map = save["wing_enhancements"] if is_wing else save["enhancements"]
@@ -1912,13 +1919,16 @@ def claim_world_boss(user: User = Depends(get_current_user),
     wing_granted = None
     if rewards.get("wing"):
         wing_id = rewards["wing"]
-        if wing_id in save["owned_wings"]:
+        if wing_id in save["unbound_wings"]:
             save["enhancement_stones"] += 15
             save["gems"] += 20
             wing_granted = {"wing_id": wing_id, "duplicate": True,
                             "converted_stones": 15, "converted_gems": 20}
         else:
-            save["owned_wings"] = list(save["owned_wings"]) + [wing_id]
+            # Thưởng boss thế giới là đồ KHÔNG KHÓA.
+            save["unbound_wings"] = list(save["unbound_wings"]) + [wing_id]
+            if wing_id not in save["owned_wings"]:
+                save["owned_wings"] = list(save["owned_wings"]) + [wing_id]
             if not save.get("selected_wing"):
                 save["selected_wing"] = wing_id
             wing_granted = {"wing_id": wing_id, "duplicate": False,
@@ -1971,8 +1981,9 @@ def claim_checkin(user: User = Depends(get_current_user),
         raise HTTPException(status_code=400, detail=str(exc))
     profile.bank_gold += reward["gold"]
     save["gems"] += reward["gems"]
-    save["enhancement_stones"] += reward["stones"]
-    save["pet_eggs"] += reward["eggs"]
+    # Quà điểm danh là đồ KHÓA.
+    services.add_bound_item(save, "enhancement_stone", reward["stones"])
+    services.add_bound_item(save, "pet_egg", reward["eggs"])
     profile.save_data = save
     db.commit(); db.refresh(profile)
     return {"reward": reward,
@@ -2067,6 +2078,405 @@ def submit_tower(payload: TowerSubmitRequest,
 
 
 # --------------------------------------------------------------- daily/quest
+# =====================================================================
+# CHỢ THẾ GIỚI — rao bán đồ giữa người chơi
+# =====================================================================
+def _market_balances(user: User) -> dict:
+    save = services.ensure_save_data(user.profile)
+    return {"bank_gold": user.profile.bank_gold, "gems": save["gems"],
+            "enhancement_stones": save["enhancement_stones"],
+            "pet_eggs": save["pet_eggs"]}
+
+
+def _market_meta() -> dict:
+    return {
+        "fee_pct": services.MARKET_FEE_PCT,
+        "max_active_listings": services.MARKET_MAX_ACTIVE_LISTINGS,
+        "listing_days": services.MARKET_LISTING_DAYS,
+        "categories": [{"id": cid, "label": label}
+                       for cid, label in services.MARKET_CATEGORIES.items()],
+        "rarities": services.copy.deepcopy(services.RARITY_INFO),
+        "price_limits": {k: {"min": v[0], "max": v[1]}
+                         for k, v in services.MARKET_PRICE_LIMITS.items()},
+    }
+
+
+@app.get("/api/market")
+def list_market(
+    q: str = Query(default=""),
+    category: str = Query(default=""),
+    rarity: str = Query(default=""),
+    currency: str = Query(default=""),
+    sort: str = Query(default="newest"),
+    page: int = Query(default=1),
+    page_size: int = Query(default=24),
+    me_user: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+):
+    """Danh sách tin rao đang active — khách chưa đăng nhập xem được."""
+    if category and category not in services.MARKET_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Loại đồ lọc không hợp lệ")
+    if rarity and rarity not in services.RARITIES:
+        raise HTTPException(status_code=400, detail="Phẩm chất lọc không hợp lệ")
+    if currency and currency not in ("gold", "gems"):
+        raise HTTPException(status_code=400, detail="Tiền tệ lọc phải là gold hoặc gems")
+    if sort not in ("newest", "price_asc", "price_desc"):
+        raise HTTPException(
+            status_code=400,
+            detail="Sắp xếp phải là newest, price_asc hoặc price_desc")
+    if services.expire_market_listings(db):
+        db.commit()
+    stmt = (
+        select(MarketListing, User)
+        .join(User, User.id == MarketListing.seller_id)
+        .where(MarketListing.status == "active",
+               MarketListing.quantity > 0)
+    )
+    if category:
+        stmt = stmt.where(MarketListing.category == category)
+    if currency:
+        stmt = stmt.where(MarketListing.currency == currency)
+    rows = db.execute(stmt).all()
+    needle = q.strip().lower()
+    filtered = []
+    for listing, seller in rows:
+        info = services.market_item_info(listing.item_id)
+        if info is None:
+            continue
+        if rarity and info["rarity"] != rarity:
+            continue
+        if needle and needle not in info["name"].lower() \
+                and needle not in listing.item_id.lower():
+            continue
+        filtered.append((listing, seller))
+    if sort == "price_asc":
+        filtered.sort(key=lambda r: (r[0].unit_price, -r[0].id))
+    elif sort == "price_desc":
+        filtered.sort(key=lambda r: (-r[0].unit_price, -r[0].id))
+    else:
+        filtered.sort(key=lambda r: (r[0].created_at, r[0].id), reverse=True)
+    page_size = max(1, min(page_size, 60))
+    total = len(filtered)
+    pages = max(1, (total + page_size - 1) // page_size)
+    page = max(1, min(page, pages))
+    chunk = filtered[(page - 1) * page_size: page * page_size]
+    viewer_id = me_user.id if me_user is not None else None
+    return {
+        "listings": [services.market_listing_payload(listing, seller, viewer_id)
+                     for listing, seller in chunk],
+        "total": total, "page": page, "pages": pages, "page_size": page_size,
+        "meta": _market_meta(),
+        "balances": _market_balances(me_user) if me_user is not None else None,
+        "my_active_count": (
+            db.scalar(select(func.count(MarketListing.id)).where(
+                MarketListing.seller_id == me_user.id,
+                MarketListing.status == "active")) or 0
+        ) if me_user is not None else 0,
+    }
+
+
+@app.post("/api/market/listings")
+def create_market_listing(
+    payload: MarketListingCreateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Đăng rao bán: server ký gửi (trừ đồ khỏi túi ngay). Giá là đơn giá."""
+    rate_limit(f"market-list:{user.id}", limit=30, window_seconds=300)
+    info = services.market_item_info(payload.item_id)
+    if info is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Món này không rao bán được. Chỉ bán trang bị, bình máu, "
+                   "trứng pet, cánh và đá cường hóa.")
+    low, high = services.MARKET_PRICE_LIMITS[payload.currency]
+    if not (low <= payload.unit_price <= high):
+        currency_name = "vàng" if payload.currency == "gold" else "kim cương"
+        raise HTTPException(
+            status_code=400,
+            detail=f"Đơn giá phải từ {low} đến {high:,} {currency_name}".replace(",", "."))
+    if info["category"] == "wing" and payload.quantity != 1:
+        raise HTTPException(status_code=400, detail="Cánh chỉ rao bán được 1 chiếc mỗi tin")
+    if services.expire_market_listings(db):
+        db.commit()
+    active_count = db.scalar(
+        select(func.count(MarketListing.id)).where(
+            MarketListing.seller_id == user.id,
+            MarketListing.status == "active")) or 0
+    if active_count >= services.MARKET_MAX_ACTIVE_LISTINGS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Bạn đang có {active_count} tin rao, tối đa "
+                   f"{services.MARKET_MAX_ACTIVE_LISTINGS} tin. Hãy hủy bớt tin cũ.")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    try:
+        level = services.market_deduct_item(save, payload.item_id, payload.quantity)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    now = services.datetime.now(services.timezone.utc)
+    listing = MarketListing(
+        seller_id=user.id, item_id=payload.item_id, category=info["category"],
+        quantity=payload.quantity, enhancement_level=level,
+        currency=payload.currency, unit_price=payload.unit_price,
+        status="active", created_at=now,
+        expires_at=now + services.timedelta(days=services.MARKET_LISTING_DAYS),
+    )
+    profile.save_data = save
+    db.add(listing)
+    db.commit()
+    db.refresh(listing)
+    db.refresh(profile)
+    return {
+        "listing": services.market_listing_payload(listing, user, user.id),
+        "profile": services.profile_payload(profile),
+        "inventory": services.inventory_payload(profile),
+        "companions": services.companions_payload(profile),
+        "balances": _market_balances(user),
+    }
+
+
+@app.get("/api/market/mine")
+def my_market(user: User = Depends(get_current_user),
+              db: Session = Depends(get_db)):
+    """Tin đang rao của tôi + lịch sử mua/bán của tôi."""
+    if services.expire_market_listings(db):
+        db.commit()
+    listings = db.scalars(
+        select(MarketListing)
+        .where(MarketListing.seller_id == user.id,
+               MarketListing.status == "active")
+        .order_by(MarketListing.created_at.desc(), MarketListing.id.desc())
+    ).all()
+    transactions = db.scalars(
+        select(MarketTransaction)
+        .where(or_(MarketTransaction.buyer_id == user.id,
+                   MarketTransaction.seller_id == user.id))
+        .order_by(MarketTransaction.created_at.desc(),
+                  MarketTransaction.id.desc())
+        .limit(50)
+    ).all()
+    return {
+        "listings": [services.market_listing_payload(listing, user, user.id)
+                     for listing in listings],
+        "history": [services.market_transaction_payload(tx, user.id)
+                    for tx in transactions],
+        "balances": _market_balances(user),
+        "meta": _market_meta(),
+    }
+
+
+@app.post("/api/market/listings/{listing_id}/buy")
+def buy_market_listing(
+    listing_id: int,
+    payload: MarketBuyRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Mua đứt (hoặc mua một phần) — giao dịch nguyên tử một transaction.
+
+    Khóa dòng tin rao + profile hai bên (PostgreSQL) để hai người mua
+    cùng lúc không nhân đôi đồ/tiền. Phí chợ 5% trừ vào tiền người bán.
+    """
+    rate_limit(f"market-buy:{user.id}", limit=60, window_seconds=300)
+    if services.expire_market_listings(db):
+        db.commit()
+    stmt = services._market_lock(
+        select(MarketListing).where(MarketListing.id == listing_id), db)
+    listing = db.scalar(stmt)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Tin rao không tồn tại")
+    if listing.status != "active" or listing.quantity <= 0:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Tin rao này đã bán, đã hủy hoặc đã hết hạn")
+    if listing.seller_id == user.id:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Bạn không thể mua tin rao của chính mình")
+    quantity = payload.quantity if payload.quantity is not None else listing.quantity
+    if quantity > listing.quantity:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=f"Tin này chỉ còn {listing.quantity} món, không đủ {quantity}")
+    seller = db.get(User, listing.seller_id)
+    if seller is None or seller.profile is None:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Người bán không còn tồn tại")
+    # Khóa profile hai bên theo thứ tự user_id tăng dần tránh deadlock.
+    profile_stmt = services._market_lock(
+        select(PlayerProfile)
+        .where(PlayerProfile.user_id.in_([user.id, seller.id]))
+        .order_by(PlayerProfile.user_id.asc()),
+        db,
+    )
+    profiles = {p.user_id: p for p in db.scalars(profile_stmt).all()}
+    buyer_profile = profiles.get(user.id) or user.profile
+    seller_profile = profiles.get(seller.id) or seller.profile
+    buyer_save = services.ensure_save_data(buyer_profile)
+    seller_save = services.ensure_save_data(seller_profile)
+    total = int(listing.unit_price) * int(quantity)
+    fee = services.market_fee(total)
+    seller_received = total - fee
+    if listing.currency == "gems":
+        if buyer_save["gems"] < total:
+            db.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail=f"Không đủ kim cương (có {buyer_save['gems']}, cần {total})")
+        buyer_save["gems"] -= total
+        seller_save["gems"] += seller_received
+    else:
+        if buyer_profile.bank_gold < total:
+            db.rollback()
+            raise HTTPException(
+                status_code=400,
+                detail=f"Không đủ vàng (có {buyer_profile.bank_gold}, cần {total})")
+        buyer_profile.bank_gold -= total
+        seller_profile.bank_gold += seller_received
+    services.market_grant_item(buyer_save, listing.item_id, quantity,
+                               listing.enhancement_level)
+    buyer_profile.save_data = buyer_save
+    seller_profile.save_data = seller_save
+    listing.quantity -= quantity
+    if listing.quantity <= 0:
+        listing.quantity = 0
+        listing.status = "sold"
+        listing.buyer_id = user.id
+        listing.sold_at = services.datetime.now(services.timezone.utc)
+    tx = MarketTransaction(
+        listing_id=listing.id, seller_id=seller.id, buyer_id=user.id,
+        seller_username=seller.username,
+        seller_display_name=seller.display_name,
+        buyer_username=user.username, buyer_display_name=user.display_name,
+        item_id=listing.item_id, quantity=quantity,
+        enhancement_level=listing.enhancement_level,
+        currency=listing.currency, unit_price=listing.unit_price,
+        total_price=total, fee=fee, seller_received=seller_received,
+    )
+    db.add(tx)
+    db.commit()
+    db.refresh(listing)
+    db.refresh(tx)
+    db.refresh(buyer_profile)
+    return {
+        "listing": services.market_listing_payload(listing, seller, user.id),
+        "transaction": services.market_transaction_payload(tx, user.id),
+        "profile": services.profile_payload(buyer_profile),
+        "inventory": services.inventory_payload(buyer_profile),
+        "companions": services.companions_payload(buyer_profile),
+        "balances": _market_balances(user),
+    }
+
+
+@app.delete("/api/market/listings/{listing_id}")
+def cancel_market_listing(
+    listing_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Hủy tin rao của mình — đồ ký gửi trả về túi."""
+    rate_limit(f"market-cancel:{user.id}", limit=60, window_seconds=300)
+    if services.expire_market_listings(db):
+        db.commit()
+    stmt = services._market_lock(
+        select(MarketListing).where(MarketListing.id == listing_id), db)
+    listing = db.scalar(stmt)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Tin rao không tồn tại")
+    if listing.seller_id != user.id:
+        db.rollback()
+        raise HTTPException(status_code=403, detail="Đây không phải tin rao của bạn")
+    if listing.status != "active":
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Tin rao đã bán, đã hủy hoặc đã hết hạn")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    services.market_grant_item(save, listing.item_id, listing.quantity,
+                               listing.enhancement_level)
+    profile.save_data = save
+    listing.status = "cancelled"
+    db.commit()
+    db.refresh(listing)
+    db.refresh(profile)
+    return {
+        "listing": services.market_listing_payload(listing, user, user.id),
+        "profile": services.profile_payload(profile),
+        "inventory": services.inventory_payload(profile),
+        "companions": services.companions_payload(profile),
+        "balances": _market_balances(user),
+    }
+
+
+@app.get("/api/admin/market")
+def admin_market(admin: User = Depends(require_admin),
+                 db: Session = Depends(get_db)):
+    """Admin xem toàn bộ tin đang rao + giao dịch gần đây."""
+    if services.expire_market_listings(db):
+        db.commit()
+    rows = db.execute(
+        select(MarketListing, User)
+        .join(User, User.id == MarketListing.seller_id)
+        .where(MarketListing.status == "active")
+        .order_by(MarketListing.created_at.desc(), MarketListing.id.desc())
+        .limit(200)
+    ).all()
+    transactions = db.scalars(
+        select(MarketTransaction)
+        .order_by(MarketTransaction.created_at.desc(),
+                  MarketTransaction.id.desc())
+        .limit(50)
+    ).all()
+    return {
+        "listings": [services.market_listing_payload(listing, seller, admin.id)
+                     for listing, seller in rows],
+        "transactions": [services.market_transaction_payload(tx, admin.id)
+                         for tx in transactions],
+        "meta": _market_meta(),
+    }
+
+
+@app.delete("/api/admin/market/listings/{listing_id}")
+def admin_delete_market_listing(
+    listing_id: int,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin gỡ tin vi phạm — đồ ký gửi trả về túi người bán, ghi audit."""
+    if services.expire_market_listings(db):
+        db.commit()
+    stmt = services._market_lock(
+        select(MarketListing).where(MarketListing.id == listing_id), db)
+    listing = db.scalar(stmt)
+    if listing is None:
+        raise HTTPException(status_code=404, detail="Tin rao không tồn tại")
+    if listing.status != "active":
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="Tin rao đã bán, đã hủy hoặc đã hết hạn")
+    seller = db.get(User, listing.seller_id)
+    if seller is not None and seller.profile is not None:
+        save = services.ensure_save_data(seller.profile)
+        services.market_grant_item(save, listing.item_id, listing.quantity,
+                                   listing.enhancement_level)
+        seller.profile.save_data = save
+    listing.status = "removed"
+    services.write_audit(
+        db, admin, "market.listing.remove", "market_listing", listing.id,
+        {"item_id": listing.item_id, "quantity": listing.quantity,
+         "enhancement_level": listing.enhancement_level,
+         "currency": listing.currency, "unit_price": listing.unit_price,
+         "seller_id": listing.seller_id,
+         "seller_username": seller.username if seller else None},
+    )
+    db.commit()
+    db.refresh(listing)
+    return {"ok": True,
+            "listing": services.market_listing_payload(listing, seller, admin.id)}
+
+
 @app.get("/api/daily")
 def get_daily(
     user: User = Depends(get_current_user),

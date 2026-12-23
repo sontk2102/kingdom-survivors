@@ -269,3 +269,68 @@ class ArenaMatch(Base):
     result: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True)
+
+
+# ---------------------------------------------------------- chợ thế giới
+class MarketListing(Base):
+    """Tin rao bán ký gửi: đồ đã bị trừ khỏi túi người bán khi đăng.
+
+    status: active | sold | cancelled | expired | removed (admin gỡ).
+    Mua một phần: quantity giảm dần, tin vẫn active tới khi quantity = 0
+    thì chuyển sold. seed_key dùng cho tin mẫu của demo players
+    (idempotent, không tạo trùng khi seed lại).
+    """
+    __tablename__ = "market_listings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    seller_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # item_id thuộc catalog (trang bị/tiêu hao/cánh/trứng) hoặc
+    # "enhancement_stone" (đá cường hóa, đếm riêng trong save_data).
+    item_id: Mapped[str] = mapped_column(String(64), index=True)
+    # category: weapon|armor|charm|consumable|egg|wing|stone
+    category: Mapped[str] = mapped_column(String(32), index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    # Cấp đập +N ghi kèm tin (trang bị/cánh); người mua nhận tối đa
+    # giữa cấp này và cấp họ đã có cho món đó.
+    enhancement_level: Mapped[int] = mapped_column(Integer, default=0)
+    currency: Mapped[str] = mapped_column(String(16), default="gold")  # gold|gems
+    unit_price: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    seed_key: Mapped[str | None] = mapped_column(
+        String(80), unique=True, nullable=True)
+    buyer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    sold_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+
+
+class MarketTransaction(Base):
+    """Lịch sử mua/bán chợ thế giới (snapshot tên để xem lại khi user bị xóa)."""
+    __tablename__ = "market_transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    listing_id: Mapped[int | None] = mapped_column(
+        ForeignKey("market_listings.id", ondelete="SET NULL"),
+        nullable=True, index=True)
+    seller_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    buyer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    seller_username: Mapped[str] = mapped_column(String(50), default="")
+    seller_display_name: Mapped[str] = mapped_column(String(80), default="")
+    buyer_username: Mapped[str] = mapped_column(String(50), default="")
+    buyer_display_name: Mapped[str] = mapped_column(String(80), default="")
+    item_id: Mapped[str] = mapped_column(String(64))
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    enhancement_level: Mapped[int] = mapped_column(Integer, default=0)
+    currency: Mapped[str] = mapped_column(String(16), default="gold")
+    unit_price: Mapped[int] = mapped_column(Integer)
+    total_price: Mapped[int] = mapped_column(Integer)
+    fee: Mapped[int] = mapped_column(Integer, default=0)  # phí chợ 5%
+    seller_received: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True)

@@ -178,6 +178,58 @@ hình quản trị (admin).
   vàng/XP/kim cương/đá theo tầng (tầng 15+ thêm trứng), kỷ lục tầng lưu profile,
   bảng xếp hạng tháp riêng, idempotency + validate tầng/thời gian/kills.
 
+
+## Chợ thế giới — rao bán đồ giữa người chơi (tab "Chợ thế giới")
+
+- **Đồ KHÓA / KHÔNG KHÓA**: chỉ đồ **không khóa** mới rao bán/giao dịch được.
+  - Đồ **KHÓA** (🔒, không bán được): mua trong shop bằng vàng/kim cương
+    (trang bị, bình máu, gói đá, trứng pet, cánh), quà điểm danh/sự kiện,
+    đồ seed của tài khoản full.
+  - Đồ **KHÔNG KHÓA** (bán được): rơi từ săn boss/tháp vô tận/PvP/boss
+    bang/boss thế giới, và đồ mua từ chợ (mua xong vẫn không khóa, bán
+    lại được).
+  - Túi đồ tách rõ số lượng khóa/không khóa từng món (badge 🔒 Khóa /
+    Không khóa); nút **Rao bán** chỉ dùng phần không khóa. Dữ liệu cũ
+    (trước bản chợ) coi như **không khóa hết** để người chơi bán được đồ
+    đang có. Tiêu hao (dùng bình máu, đập đồ bằng đá, ấp trứng) **trừ đồ
+    khóa trước** để giữ đồ bán được; mặc trang bị/đeo cánh coi như dùng
+    bản khóa trước nên vẫn bán được phần không khóa còn lại.
+- **Rao bán**: trong Cửa hàng → Túi đồ (hoặc tab Pet · Cưỡi · Cánh với
+  trứng/cánh) bấm **Rao bán**, chọn số lượng, tiền tệ **vàng hoặc kim
+  cương**, đặt **đơn giá mỗi món** (tổng = đơn giá × số lượng). Bán được
+  trang bị (vũ khí/giáp/bùa), bình máu, trứng pet, cánh, đá cường hóa;
+  không bán pet/thú cưỡi/skin/hiệu ứng. Đăng bán server **ký gửi**: trừ đồ
+  không khóa khỏi túi ngay. Không bán được món đang mặc/đeo nếu đó là bản
+  không khóa duy nhất (tháo trước). Tối đa **20 tin đang rao/người**, đơn
+  giá vàng 1–10.000.000, kim cương 1–100.000, rate limit đăng bán/mua.
+- **Cấp đập +N đi theo tin**: tin ghi +N của món đồ, người mua nhận đồ
+  không khóa kèm +N; nếu người mua đã có cấp đập cao hơn cho món đó thì
+  giữ cấp cao hơn (hệ đập theo loại đồ, không nhân đôi món đồ).
+- **Mua**: khách chưa đăng nhập xem chợ được, mua phải đăng nhập. Tìm theo
+  tên, lọc loại (vũ khí/giáp/bùa/tiêu hao/trứng/cánh/đá), phẩm chất màu
+  (xanh lá/xanh lam/tím/vàng), tiền tệ; sắp xếp mới nhất/đơn giá tăng/giảm;
+  phân trang 24 tin/trang. Mua đứt hoặc **mua một phần** số lượng của lô;
+  xác nhận hiện tổng giá + số dư sau mua. Giao dịch nguyên tử trong một
+  transaction DB (khóa dòng tin + profile hai bên trên PostgreSQL): trừ
+  tiền người mua, người bán nhận tiền **trừ phí chợ 5%**, chuyển đồ không
+  khóa cho người mua. Chặn mua tin của chính mình, không đủ tiền (400),
+  tin đã bán/hủy/hết hạn (409).
+- **Quản lý tin của tôi**: xem tin đang rao, hủy rao đồ trả về túi; tin
+  **hết hạn sau 7 ngày** tự trả đồ không khóa về túi người bán (xử lý lười
+  khi truy cập chợ); lịch sử mua/bán (đồ, giá, phí, đối tác, thời gian).
+- **Tin mẫu demo**: seed sẵn ~11 tin rao từ demo players (đủ loại đồ/phẩm
+  chất, cả vàng lẫn kim cương, đồ không khóa) để chợ không trống; seed
+  idempotent theo `seed_key`, tin mẫu còn active được gia hạn khi server
+  khởi động lại, mua tin demo tiền về demo player.
+- **Admin**: tab Admin có mục Chợ thế giới xem toàn bộ tin đang rao +
+  giao dịch gần đây, gỡ tin vi phạm (đồ trả người bán, ghi audit
+  `market.listing.remove`).
+- Bảng mới `market_listings` + `market_transactions` (`create_all` tự tạo,
+  không migration). Số lượng khóa lưu trong `save_data` JSONB:
+  `bound_inventory`, `bound_pet_eggs`, `bound_enhancement_stones`,
+  `bound_wings`/`unbound_wings` (`inventory`/`pet_eggs`/
+  `enhancement_stones`/`owned_wings` vẫn là tổng để tương thích ngược).
+
 ## Kiến trúc
 
 ```
@@ -240,6 +292,8 @@ Dockerfile / render.yaml / docker-compose.yml
 | `world_boss_events` | id, slot_key (unique, vd `2026-12-23T19` hoặc `manual-<ts>`), boss_name, max_hp, damage_total, defeated, manual, starts_at, ends_at |
 | `world_boss_damage` | id, event_id + user_id (unique), username, display_name, damage, attempts, claimed |
 | `arena_matches` | id, user_id + idempotency_key (unique), opponent_id, won, rating_before/after, `result` **JSONB** |
+| `market_listings` | id, seller_id (FK), item_id, category (weapon/armor/charm/consumable/egg/wing/stone), quantity, enhancement_level (+N), currency (gold/gems), unit_price (đơn giá), status (active/sold/cancelled/expired/removed), seed_key (unique, tin mẫu demo), buyer_id, created_at, expires_at (+7 ngày), sold_at |
+| `market_transactions` | id, listing_id (FK SET NULL), seller_id/buyer_id (FK SET NULL) + snapshot username/display_name, item_id, quantity, enhancement_level, currency, unit_price, total_price, fee (5%), seller_received, created_at |
 
 Bảng mới được `create_all` tự tạo khi khởi động (không Alembic), nằm trong
 schema `kingdom` khi dùng chung PostgreSQL như các bảng cũ.
@@ -255,7 +309,7 @@ kỹ năng chủ động), `enhancement_stones`, `enhancements` (item_id → c�
 đập +0..15) và khóa 3 gói mở rộng: `pets` (pet_id → level/xp/shards),
 `selected_pet`, `pet_eggs`, `owned_mounts`, `selected_mount`, `owned_wings`,
 `selected_wing`, `wing_enhancements`, `arena` (rating/wins/losses/lượt ngày),
-`guild_buff` (snapshot buff bang đồng bộ khi thao tác bang), `tower`
+`guild_buff` (snapshot buff bang đồng bộ khi thao tác bang), khóa chợ thế giới `bound_inventory`/`bound_pet_eggs`/`bound_enhancement_stones`/`bound_wings`/`unbound_wings` (phần đồ KHÓA trong tổng; thiếu khóa = không khóa hết), `tower`
 (best_floor/total_runs/khóa idempotency), `checkin` (ngày điểm danh).
 Mọi khóa mới đều nằm trong JSONB nên
 **không cần migration**: profile cũ thiếu khóa sẽ được `ensure_save_data`
@@ -324,6 +378,11 @@ Mọi API trả JSON; lỗi dạng `{"detail": "..."}`. API cần đăng nhập 
 | POST | `/api/events/checkin` | điểm danh nhận quà ngày (1 lần/ngày VN) |
 | GET | `/api/tower` | `{tower:{best_floor,total_runs},leaderboard}` |
 | POST | `/api/tower/submit` | `{idempotency_key,floor,kills,duration_seconds,score}` nộp kết quả tháp |
+| GET | `/api/market?q=&category=&rarity=&currency=&sort=newest\|price_asc\|price_desc&page=&page_size=24` | tin rao active + phân trang + meta (phí 5%, hạn 7 ngày, tối đa 20 tin) — khách xem được |
+| POST | `/api/market/listings` | `{item_id,quantity,currency:gold\|gems,unit_price}` đăng rao bán đồ KHÔNG KHÓA, ký gửi trừ đồ ngay → `{listing,profile,inventory,companions,balances}` |
+| GET | `/api/market/mine` | `{listings:[tin đang rao của tôi],history:[lịch sử mua/bán],balances,meta}` |
+| POST | `/api/market/listings/{id}/buy` | `{quantity?}` mua đứt/một phần, phí chợ 5% trừ tiền người bán, đồ nhận không khóa kèm +N → `{listing,transaction,profile,...}`; đã bán/hết hạn 409 |
+| DELETE | `/api/market/listings/{id}` | hủy tin rao của mình, đồ ký gửi trả về túi |
 
 ### Admin (role `admin`, không phải admin → 403)
 
@@ -340,6 +399,8 @@ Mọi API trả JSON; lỗi dạng `{"detail": "..."}`. API cần đăng nhập 
 | GET/PUT | `/api/admin/config` | xem / cập nhật cấu hình (validate khoảng) |
 | GET/POST/PATCH/DELETE | `/api/admin/announcements[/{id}]` | CRUD thông báo |
 | GET | `/api/admin/audit?limit=50` | nhật ký thao tác admin |
+| GET | `/api/admin/market` | toàn bộ tin rao active + giao dịch gần đây |
+| DELETE | `/api/admin/market/listings/{id}` | gỡ tin vi phạm, đồ trả người bán, ghi audit |
 | POST | `/api/admin/world-boss/start` | `{boss_name,max_hp,duration_minutes}` mở đợt boss thế giới thủ công (demo ngoài lịch 9/13/19/21h VN), ghi audit |
 
 Admin không thể tự khóa/hạ quyền/xóa chính mình, cũng không thể

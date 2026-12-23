@@ -257,3 +257,25 @@ class AdminWorldBossStartRequest(BaseModel):
     boss_name: str = Field(default="Ma Vương Thử Nghiệm", min_length=1, max_length=80)
     max_hp: int = Field(default=500_000, ge=10_000, le=100_000_000)
     duration_minutes: int = Field(default=30, ge=5, le=240)
+
+
+# ------------------------------------------------- chợ thế giới
+class MarketListingCreateRequest(BaseModel):
+    item_id: str = Field(min_length=1, max_length=64)
+    quantity: int = Field(default=1, ge=1, le=100_000)
+    currency: str = Field(min_length=1, max_length=16)  # gold | gems
+    # Giá ĐƠN VỊ (mỗi món); tổng = đơn giá x số lượng.
+    unit_price: int = Field(ge=1, le=10_000_000)
+
+    @field_validator("currency")
+    @classmethod
+    def check_currency(cls, v: str) -> str:
+        v = v.strip().lower()
+        if v not in ("gold", "gems"):
+            raise ValueError("Tiền tệ phải là gold (vàng) hoặc gems (kim cương)")
+        return v
+
+
+class MarketBuyRequest(BaseModel):
+    # Bỏ trống = mua toàn bộ số lượng còn lại của tin.
+    quantity: int | None = Field(default=None, ge=1, le=100_000)
