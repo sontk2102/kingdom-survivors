@@ -8,8 +8,9 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import config
 from .models import Announcement, AuditLog, GameConfig, GameRun, PlayerProfile, User
-from .security import DISABLED_PASSWORD_HASH
+from .security import DISABLED_PASSWORD_HASH, hash_password
 
 # ------------------------------------------------------------------- config
 DEFAULT_CONFIG = {
@@ -1237,6 +1238,101 @@ DEMO_PLAYERS = [
 ]
 
 
+def full_save_data(class_id: str = "fighter") -> dict:
+    """Save data 'full hết': mọi skin/hiệu ứng/đồ, đập +15, tiền đá dồi dào."""
+    if class_id not in CLASSES:
+        class_id = "fighter"
+    data = default_save_data()
+    data["upgrades"] = {uid: 5 for uid in UPGRADE_IDS}
+    data["owned_skins"] = list(SKIN_IDS)
+    data["selected_skin"] = "skin_dragon"
+    data["gems"] = 1_000_000
+    data["owned_effects"] = list(EFFECT_IDS)
+    data["selected_effect"] = "effect_rainbow"
+    data["inventory"] = {
+        item_id: 99 for item_id in EQUIPMENT_IDS + CONSUMABLE_IDS
+    }
+    legendary_weapon = {
+        "fighter": "weapon_sword_kings",
+        "archer": "weapon_bow_sun",
+        "mage": "weapon_staff_dragon",
+    }[class_id]
+    data["equipment"] = {
+        "weapon": legendary_weapon,
+        "armor": "armor_kings",
+        "charm": "charm_crown",
+    }
+    data["character_class"] = class_id
+    # Cộng hết 295 điểm cấp 60, thiên về dame/máu/giáp.
+    data["stat_allocation"] = {
+        "damage": 90, "armor": 45, "range": 20,
+        "magic": 10, "hp": 80, "speed": 50,
+    }
+    actives = [sk["id"] for sk in CLASS_SKILLS[class_id]
+               if sk["type"] in ("active", "ultimate")]
+    # Gắn chiêu cuối + 3 skill chủ động mạnh nhất (cuối cây).
+    data["skill_loadout"] = actives[-4:]
+    data["enhancement_stones"] = 100_000
+    data["enhancements"] = {item_id: MAX_ENHANCEMENT for item_id in EQUIPMENT_IDS}
+    data["map_progress"] = {
+        game_map["id"]: {
+            "defense_best_wave": 30,
+            "hunt_best_zone": 3,
+            "boss_kills": 99,
+            "cleared": True,
+            "difficulties_cleared": [d["id"] for d in DIFFICULTY_TIERS],
+        }
+        for game_map in MAPS
+    }
+    data["achievements"] = [ach_id for ach_id, _ in ACHIEVEMENT_DEFS]
+    return data
+
+
+def seed_full_account(db: Session) -> None:
+    """Seed tài khoản full đồ từ env FULL_ACCOUNT_* (nếu được đặt).
+
+    Idempotent: chạy lại sẽ đưa tài khoản về trạng thái full và đặt lại
+    mật khẩu theo env. Không đặt env thì không làm gì.
+    """
+    email = config.FULL_ACCOUNT_EMAIL
+    password = config.FULL_ACCOUNT_PASSWORD
+    if not email or not password:
+        return
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(
+            email=email,
+            username=config.FULL_ACCOUNT_USERNAME or "fullkingdom",
+            display_name=config.FULL_ACCOUNT_DISPLAY_NAME or "Vua Kingdom",
+            avatar_color="#fbbf24",
+            password_hash=hash_password(password),
+            role="player",
+            is_banned=False,
+            is_demo=False,
+        )
+        db.add(user)
+        db.flush()
+    else:
+        user.password_hash = hash_password(password)
+        user.is_banned = False
+        user.is_demo = False
+    profile = user.profile
+    if profile is None:
+        profile = PlayerProfile(user=user)
+        db.add(profile)
+    profile.level = MAX_LEVEL
+    profile.xp = xp_for_level(MAX_LEVEL)
+    profile.bank_gold = 10_000_000
+    profile.best_score = max(profile.best_score or 0, 50_000)
+    profile.best_wave = max(profile.best_wave or 0, 30)
+    profile.total_runs = max(profile.total_runs or 0, 100)
+    profile.total_kills = max(profile.total_kills or 0, 50_000)
+    profile.total_play_seconds = max(profile.total_play_seconds or 0, 360_000)
+    profile.wins = max(profile.wins or 0, 100)
+    profile.save_data = full_save_data(config.FULL_ACCOUNT_CLASS)
+    db.flush()
+
+
 def seed_defaults(db: Session) -> None:
     """Seed idempotent: config mặc định, thông báo chào mừng, demo players.
 
@@ -1294,4 +1390,5 @@ def seed_defaults(db: Session) -> None:
                 score=score, wave=wave, kills=kills, duration_seconds=dur,
                 gold_earned=gold, towers_built=towers, boss_kills=boss, won=won,
             ))
+    seed_full_account(db)
     db.commit()

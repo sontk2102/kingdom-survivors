@@ -53,3 +53,13 @@ ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "").strip().lower()
 PBKDF2_ITERATIONS = int(os.environ.get("PBKDF2_ITERATIONS", "600000"))
 
 PORT = int(os.environ.get("PORT", "8000"))
+
+# Tài khoản full đồ (tùy chọn, chỉ seed khi đặt cả email + mật khẩu qua
+# env trên server; không commit giá trị thật vào git). Sau khi seed xong
+# nên xóa hai biến này khỏi môi trường deploy.
+FULL_ACCOUNT_EMAIL = os.environ.get("FULL_ACCOUNT_EMAIL", "").strip().lower()
+FULL_ACCOUNT_PASSWORD = os.environ.get("FULL_ACCOUNT_PASSWORD", "")
+FULL_ACCOUNT_USERNAME = os.environ.get("FULL_ACCOUNT_USERNAME", "fullkingdom").strip()
+FULL_ACCOUNT_DISPLAY_NAME = os.environ.get(
+    "FULL_ACCOUNT_DISPLAY_NAME", "Vua Kingdom").strip()
+FULL_ACCOUNT_CLASS = os.environ.get("FULL_ACCOUNT_CLASS", "fighter").strip().lower()
