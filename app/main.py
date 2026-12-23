@@ -18,9 +18,24 @@ from sqlalchemy.orm import Session, joinedload
 
 from . import config, services
 from .database import get_db, init_db
-from .models import Announcement, AuditLog, GameConfig, GameRun, PlayerProfile, User
+from .models import (
+    Announcement, ArenaMatch, AuditLog, GameConfig, GameRun, Guild,
+    GuildBossState, GuildChatMessage, GuildJoinRequest, GuildMember,
+    PlayerProfile, User, WorldBossDamage, WorldBossEvent,
+)
 from .schemas import (
     AdminUserPatchRequest,
+    AdminWorldBossStartRequest,
+    ArenaSubmitRequest,
+    BossDamageRequest,
+    GuildChatRequest,
+    GuildContributeRequest,
+    GuildCreateRequest,
+    GuildMemberActionRequest,
+    GuildRoleRequest,
+    HatchEggRequest,
+    SelectCompanionRequest,
+    TowerSubmitRequest,
     AnnouncementCreateRequest,
     AnnouncementPatchRequest,
     BanRequest,
@@ -443,6 +458,19 @@ def submit_run(
     loot = services.roll_loot(
         f"{user.id}:{payload.idempotency_key}", payload.mode, game_map,
         payload.difficulty, payload.boss_kills, payload.zones_cleared, payload.won)
+    # Sự kiện tuần: săn boss x2 đá + x2 kim cương từ đồ rơi.
+    event = services.weekly_event()
+    event_bonus = {"stones": 0, "gems": 0}
+    if payload.mode == "hunt" and event.get("active"):
+        for entry in loot:
+            if entry["kind"] == "stones":
+                extra = entry["amount"] * (event["hunt_stones_multiplier"] - 1)
+                entry["amount"] += extra
+                event_bonus["stones"] += extra
+            elif entry["kind"] == "gems":
+                extra = entry["amount"] * (event["hunt_gems_multiplier"] - 1)
+                entry["amount"] += extra
+                event_bonus["gems"] += extra
     gems_before = save["gems"]
     stones_before = save["enhancement_stones"]
     services.grant_loot(profile, save, loot)
@@ -452,6 +480,10 @@ def submit_run(
         save, payload.map_id, payload.mode, payload.difficulty,
         payload.wave, payload.zones_cleared, payload.boss_kills, payload.won)
     services.update_quest_progress(save, run)
+    # Pet đang chọn nhận XP theo kết quả ván (server tính).
+    pet_xp = services.pet_xp_for_run(payload.kills, stored_wave,
+                                     payload.boss_kills, payload.won)
+    pet_progress = services.grant_pet_xp(save, pet_xp)
     run._hunt_boss_kills = payload.boss_kills if payload.mode == "hunt" else 0
     run._map_cleared = bool(payload.won)
     unlocked = services.check_achievements(profile, run, save)
@@ -487,6 +519,11 @@ def submit_run(
             "levels_gained": max(0, level_after - level_before),
             "stat_points_gained": max(0, level_after - level_before) * services.POINTS_PER_LEVEL,
             "achievements_unlocked": unlocked,
+            "pet": pet_progress,
+            "event": {"id": event["id"], "name": event["name"],
+                      "bonus_stones": event_bonus["stones"],
+                      "bonus_gems": event_bonus["gems"]},
+            "eggs": sum(e["amount"] for e in loot if e["kind"] == "egg"),
         },
         "profile": services.profile_payload(profile),
         "duplicate": False,
@@ -544,6 +581,21 @@ def purchase(
     elif kind == "material":
         _spend(profile, save, item, item["prices"][0])
         save["enhancement_stones"] += int(item.get("stone_amount", 0))
+        save["pet_eggs"] += int(item.get("egg_amount", 0))
+    elif kind == "mount":
+        if item["id"] in save["owned_mounts"]:
+            save["selected_mount"] = item["id"]
+        else:
+            _spend(profile, save, item, item["prices"][0])
+            save["owned_mounts"] = list(save["owned_mounts"]) + [item["id"]]
+            save["selected_mount"] = item["id"]
+    elif kind == "wing":
+        if item["id"] in save["owned_wings"]:
+            save["selected_wing"] = item["id"]
+        else:
+            _spend(profile, save, item, item["prices"][0])
+            save["owned_wings"] = list(save["owned_wings"]) + [item["id"]]
+            save["selected_wing"] = item["id"]
     elif kind in ("equipment", "consumable"):
         _spend(profile, save, item, item["prices"][0])
         save["inventory"][item["id"]] = save["inventory"].get(item["id"], 0) + 1
@@ -848,13 +900,19 @@ def enhance_item(
     """
     rate_limit(f"enhance:{user.id}", limit=60, window_seconds=300)
     item = services.CATALOG_BY_ID.get(payload.item_id)
-    if item is None or item["kind"] != "equipment":
-        raise HTTPException(status_code=400, detail="Chỉ đập được trang bị (vũ khí/giáp/bùa)")
+    if item is None or item["kind"] not in ("equipment", "wing"):
+        raise HTTPException(status_code=400, detail="Chỉ đập được trang bị (vũ khí/giáp/bùa) và cánh")
     profile = user.profile
     save = services.ensure_save_data(profile)
-    if save["inventory"].get(item["id"], 0) <= 0:
-        raise HTTPException(status_code=400, detail="Bạn chưa sở hữu trang bị này")
-    current = services.enhancement_level(save, item["id"])
+    is_wing = item["kind"] == "wing"
+    if is_wing:
+        if item["id"] not in save["owned_wings"]:
+            raise HTTPException(status_code=400, detail="Bạn chưa sở hữu cánh này")
+        current = services.wing_enhancement_level(save, item["id"])
+    else:
+        if save["inventory"].get(item["id"], 0) <= 0:
+            raise HTTPException(status_code=400, detail="Bạn chưa sở hữu trang bị này")
+        current = services.enhancement_level(save, item["id"])
     if current >= services.MAX_ENHANCEMENT:
         raise HTTPException(status_code=400,
                             detail=f"Trang bị đã đạt +{services.MAX_ENHANCEMENT} tối đa")
@@ -865,10 +923,11 @@ def enhance_item(
                    "Đi phó bản Săn Boss để kiếm đá.")
     save["enhancement_stones"] -= payload.stones
     result = services.roll_enhancement(current, payload.stones)
+    enh_map = save["wing_enhancements"] if is_wing else save["enhancements"]
     if result["new_level"] > 0:
-        save["enhancements"][item["id"]] = result["new_level"]
+        enh_map[item["id"]] = result["new_level"]
     else:
-        save["enhancements"].pop(item["id"], None)
+        enh_map.pop(item["id"], None)
     profile.save_data = save
     db.commit()
     db.refresh(profile)
@@ -878,14 +937,1133 @@ def enhance_item(
             **result,
             "item_id": item["id"],
             "item_name": item["name"],
-            "display_name": services.item_display_name(fresh, item),
+            "display_name": (item["name"] + (f" +{result['new_level']}" if result["new_level"] else ""))
+            if is_wing else services.item_display_name(fresh, item),
             "stones_used": payload.stones,
             "stones_remaining": fresh["enhancement_stones"],
             "chance_range": services.enhance_chance_range(current, payload.stones),
         },
+        "companions": services.companions_payload(profile, fresh),
         "inventory": services.inventory_payload(profile),
         "profile": services.profile_payload(profile),
     }
+
+
+# =====================================================================
+# GÓI 1 — Pet / Thú cưỡi / Cánh
+# =====================================================================
+@app.get("/api/companions")
+def get_companions(user: User = Depends(get_current_user)):
+    return {"companions": services.companions_payload(user.profile),
+            "profile": services.profile_payload(user.profile)}
+
+
+@app.post("/api/companions/pet/select")
+def select_pet(payload: SelectCompanionRequest,
+               user: User = Depends(get_current_user),
+               db: Session = Depends(get_db)):
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if payload.item_id is None:
+        save["selected_pet"] = None
+    elif payload.item_id in save["pets"]:
+        save["selected_pet"] = payload.item_id
+    else:
+        raise HTTPException(status_code=400, detail="Bạn chưa sở hữu pet này. Ấp trứng để nhận pet.")
+    profile.save_data = save
+    db.commit(); db.refresh(profile)
+    return {"companions": services.companions_payload(profile),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/companions/egg/hatch")
+def hatch_egg(payload: HatchEggRequest,
+              user: User = Depends(get_current_user),
+              db: Session = Depends(get_db)):
+    rate_limit(f"hatch:{user.id}", limit=60, window_seconds=300)
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if save["pet_eggs"] < payload.count:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Không đủ trứng pet (có {save['pet_eggs']}, cần {payload.count}). "
+                   "Mua trứng bằng kim cương hoặc săn boss để rơi trứng.")
+    results = [services.hatch_pet_egg(save) for _ in range(payload.count)]
+    profile.save_data = save
+    db.commit(); db.refresh(profile)
+    return {"hatched": results,
+            "companions": services.companions_payload(profile),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/companions/mount/select")
+def select_mount(payload: SelectCompanionRequest,
+                 user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if payload.item_id is None:
+        save["selected_mount"] = None
+    elif payload.item_id in save["owned_mounts"]:
+        save["selected_mount"] = payload.item_id
+    else:
+        raise HTTPException(status_code=400, detail="Bạn chưa sở hữu thú cưỡi này")
+    profile.save_data = save
+    db.commit(); db.refresh(profile)
+    return {"companions": services.companions_payload(profile),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/companions/wing/select")
+def select_wing(payload: SelectCompanionRequest,
+                user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if payload.item_id is None:
+        save["selected_wing"] = None
+    elif payload.item_id in save["owned_wings"]:
+        save["selected_wing"] = payload.item_id
+    else:
+        raise HTTPException(status_code=400, detail="Bạn chưa sở hữu cánh này")
+    profile.save_data = save
+    db.commit(); db.refresh(profile)
+    return {"companions": services.companions_payload(profile),
+            "profile": services.profile_payload(profile)}
+
+
+# =====================================================================
+# GÓI 2 — Đấu trường PvP
+# =====================================================================
+def _arena_snapshot(db: Session, target: User) -> dict:
+    """Bản sao AI của người chơi: lớp/chỉ số/đồ/skill/pet thật từ DB."""
+    profile = target.profile
+    save = services.ensure_save_data(profile)
+    if save.get("character_class") not in services.CLASSES:
+        # Tài khoản cũ/demo chưa chọn lớp: gán lớp theo username để đấu được.
+        classes = list(services.CLASSES)
+        save["character_class"] = classes[sum(target.username.encode()) % len(classes)]
+        save["skill_loadout"] = services.default_skill_loadout(
+            save["character_class"], services.clamp_level(profile.level))
+    character = services.character_payload(profile, save)
+    arena = save.get("arena") or {}
+    pet = None
+    if save.get("selected_pet") in services.PET_BY_ID:
+        pet = services.pet_payload_entry(save, services.PET_BY_ID[save["selected_pet"]])
+    guild_buff = save.get("guild_buff") or {}
+    return {
+        "user_id": target.id,
+        "username": target.username,
+        "display_name": target.display_name,
+        "avatar_color": target.avatar_color,
+        "is_demo": target.is_demo,
+        "level": services.clamp_level(profile.level),
+        "class": save["character_class"],
+        "class_name": services.CLASSES[save["character_class"]]["name"],
+        "weapon_type": services.equipped_weapon_type(save),
+        "skin": save.get("selected_skin"),
+        "selected_effect": save.get("selected_effect"),
+        "rating": int(arena.get("rating", 1000)),
+        "wins": int(arena.get("wins", 0)),
+        "losses": int(arena.get("losses", 0)),
+        "final_stats": character["final_stats"],
+        "passive_stats": character["passive_stats"],
+        "skill_loadout": character["skill_loadout"],
+        "pet": pet,
+        "selected_mount": save.get("selected_mount"),
+        "selected_wing": save.get("selected_wing"),
+        "guild_tag": guild_buff.get("tag"),
+        "tower_best_floor": (save.get("tower") or {}).get("best_floor", 0),
+    }
+
+
+def _arena_leaderboard(db: Session, limit: int = 50) -> list[dict]:
+    rows = db.execute(
+        select(User, PlayerProfile)
+        .join(PlayerProfile, PlayerProfile.user_id == User.id)
+        .where(User.is_banned.is_(False))
+    ).all()
+    entries = []
+    for target, profile in rows:
+        save = services.ensure_save_data(profile)
+        arena = save.get("arena") or {}
+        entries.append({
+            "user_id": target.id, "username": target.username,
+            "display_name": target.display_name,
+            "avatar_color": target.avatar_color, "is_demo": target.is_demo,
+            "level": services.clamp_level(profile.level),
+            "class": save.get("character_class"),
+            "rating": int(arena.get("rating", 1000)),
+            "wins": int(arena.get("wins", 0)),
+            "losses": int(arena.get("losses", 0)),
+        })
+    entries.sort(key=lambda e: (-e["rating"], -e["wins"], e["username"]))
+    for idx, entry in enumerate(entries, start=1):
+        entry["rank"] = idx
+    return entries[:limit]
+
+
+@app.get("/api/arena")
+def get_arena(user: User = Depends(get_current_user),
+              db: Session = Depends(get_db)):
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    arena = services.refresh_arena_day(save)
+    profile.save_data = save
+    db.commit()
+    # Đối thủ gợi ý: gần điểm đấu trường nhất (gồm demo để luôn có đối thủ).
+    rows = db.execute(
+        select(User, PlayerProfile)
+        .join(PlayerProfile, PlayerProfile.user_id == User.id)
+        .where(User.is_banned.is_(False), User.id != user.id)
+    ).all()
+    opponents = []
+    for target, _profile in rows:
+        snap = _arena_snapshot(db, target)
+        snap["rating_diff"] = abs(snap["rating"] - arena["rating"])
+        opponents.append(snap)
+    opponents.sort(key=lambda o: (o["rating_diff"], -o["level"]))
+    return {
+        "arena": {**arena, "daily_limit": services.ARENA_DAILY_LIMIT,
+                  "matches_left": max(0, services.ARENA_DAILY_LIMIT - arena["matches_today"])},
+        "opponents": opponents[:8],
+        "leaderboard": _arena_leaderboard(db),
+        "profile": services.profile_payload(profile),
+    }
+
+
+@app.post("/api/arena/submit")
+def submit_arena(payload: ArenaSubmitRequest,
+                 user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    rate_limit(f"arena:{user.id}", limit=30, window_seconds=300)
+    existing = db.scalar(select(ArenaMatch).where(
+        ArenaMatch.user_id == user.id,
+        ArenaMatch.idempotency_key == payload.idempotency_key))
+    if existing is not None:
+        return {**(existing.result or {}), "duplicate": True,
+                "profile": services.profile_payload(user.profile)}
+    if payload.opponent_id == user.id:
+        raise HTTPException(status_code=400, detail="Không thể đấu với chính mình")
+    opponent = db.scalar(select(User).options(joinedload(User.profile))
+                         .where(User.id == payload.opponent_id))
+    if opponent is None or opponent.is_banned:
+        raise HTTPException(status_code=404, detail="Đối thủ không tồn tại")
+    if payload.won and payload.hp_remaining_pct <= 0:
+        raise HTTPException(status_code=400, detail="Thắng trận thì máu còn lại phải lớn hơn 0")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    arena = services.refresh_arena_day(save)
+    if arena["matches_today"] >= services.ARENA_DAILY_LIMIT:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Đã hết lượt đấu trường hôm nay ({services.ARENA_DAILY_LIMIT} trận). Mai đấu tiếp nhé!")
+    my_character = services.character_payload(profile, save)
+    my_damage = (my_character["final_stats"] or {}).get("damage", 30)
+    cap = services.damage_cap(payload.duration_seconds, my_damage)
+    if payload.damage_dealt > cap:
+        raise HTTPException(status_code=400, detail="Sát thương nộp lên quá cao so với thời gian trận")
+
+    opp_snapshot = _arena_snapshot(db, opponent)
+    opp_save = services.ensure_save_data(opponent.profile)
+    opp_arena = services.refresh_arena_day(opp_save)
+    rating_before = arena["rating"]
+    change = services.elo_change(rating_before, opp_snapshot["rating"], payload.won)
+    arena["rating"] = max(100, rating_before + change)
+    arena["matches_today"] += 1
+    if payload.won:
+        arena["wins"] += 1
+        opp_arena["losses"] += 1
+    else:
+        arena["losses"] += 1
+        opp_arena["wins"] += 1
+    # Đối thủ (kể cả demo) cũng cộng/trừ điểm theo ELO ngược lại.
+    opp_change = services.elo_change(opp_snapshot["rating"], rating_before, not payload.won)
+    opp_arena["rating"] = max(100, opp_snapshot["rating"] + opp_change)
+    opponent.profile.save_data = opp_save
+
+    rewards = services.arena_rewards(payload.won, opp_snapshot["level"],
+                                     opp_snapshot["rating"])
+    profile.bank_gold += rewards["gold"]
+    save["gems"] += rewards["gems"]
+    save["enhancement_stones"] += rewards["stones"]
+    pet_progress = services.grant_pet_xp(save, 40 if payload.won else 15)
+    profile.save_data = save
+    result = {
+        "won": payload.won,
+        "opponent": {k: opp_snapshot[k] for k in
+                     ("user_id", "username", "display_name", "level", "class", "rating")},
+        "rating_before": rating_before,
+        "rating_after": arena["rating"],
+        "rating_change": arena["rating"] - rating_before,
+        "rewards": rewards,
+        "pet": pet_progress,
+        "matches_left": max(0, services.ARENA_DAILY_LIMIT - arena["matches_today"]),
+        "duplicate": False,
+    }
+    db.add(ArenaMatch(user_id=user.id, opponent_id=opponent.id,
+                      idempotency_key=payload.idempotency_key, won=payload.won,
+                      rating_before=rating_before, rating_after=arena["rating"],
+                      result=result))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(select(ArenaMatch).where(
+            ArenaMatch.user_id == user.id,
+            ArenaMatch.idempotency_key == payload.idempotency_key))
+        return {**(existing.result or {}), "duplicate": True,
+                "profile": services.profile_payload(user.profile)}
+    db.refresh(profile)
+    return {**result, "profile": services.profile_payload(profile)}
+
+
+# =====================================================================
+# GÓI 2 — Bang hội
+# =====================================================================
+GUILD_CREATE_COST_GOLD = 5000
+GUILD_MAX_MEMBERS = 50
+
+
+def _my_membership(db: Session, user_id: int) -> GuildMember | None:
+    return db.scalar(select(GuildMember).where(GuildMember.user_id == user_id))
+
+
+def _sync_guild_buff(db: Session, guild: Guild | None) -> None:
+    """Đồng bộ snapshot buff bang vào save_data của mọi thành viên."""
+    if guild is None:
+        return
+    buff = services.guild_buff_for_level(guild.level)
+    members = db.scalars(select(GuildMember).where(
+        GuildMember.guild_id == guild.id)).all()
+    for member in members:
+        target = db.get(User, member.user_id)
+        if target is None or target.profile is None:
+            continue
+        save = services.ensure_save_data(target.profile)
+        save["guild_buff"] = {
+            "guild_id": guild.id, "name": guild.name, "tag": guild.tag,
+            "role": member.role, "level": guild.level, **buff,
+        }
+        target.profile.save_data = save
+
+
+def _clear_guild_buff(db: Session, user_id: int) -> None:
+    target = db.get(User, user_id)
+    if target is not None and target.profile is not None:
+        save = services.ensure_save_data(target.profile)
+        save["guild_buff"] = None
+        target.profile.save_data = save
+
+
+def _guild_payload(db: Session, guild: Guild, viewer: User | None = None) -> dict:
+    members = db.scalars(select(GuildMember).where(
+        GuildMember.guild_id == guild.id)).all()
+    member_rows = []
+    for member in members:
+        target = db.get(User, member.user_id)
+        if target is None:
+            continue
+        member_rows.append({
+            "user_id": target.id, "username": target.username,
+            "display_name": target.display_name,
+            "avatar_color": target.avatar_color,
+            "level": services.clamp_level(target.profile.level) if target.profile else 1,
+            "role": member.role, "contribution": member.contribution,
+            "joined_at": services._iso(member.joined_at),
+        })
+    member_rows.sort(key=lambda m: ({"leader": 0, "deputy": 1}.get(m["role"], 2),
+                                    -m["contribution"], m["username"]))
+    my_role = None
+    if viewer is not None:
+        mine = next((m for m in members if m.user_id == viewer.id), None)
+        my_role = mine.role if mine else None
+    return {
+        "id": guild.id, "name": guild.name, "tag": guild.tag,
+        "description": guild.description, "is_open": guild.is_open,
+        "level": guild.level, "points": guild.points,
+        "buff": services.guild_buff_for_level(guild.level),
+        "member_count": len(member_rows), "max_members": GUILD_MAX_MEMBERS,
+        "members": member_rows, "my_role": my_role,
+        "created_at": services._iso(guild.created_at),
+    }
+
+
+@app.get("/api/guilds")
+def list_guilds(user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    guilds = db.scalars(select(Guild).order_by(
+        Guild.level.desc(), Guild.points.desc(), Guild.name.asc())).all()
+    membership = _my_membership(db, user.id)
+    my_guild = None
+    join_requests = []
+    if membership is not None:
+        guild = db.get(Guild, membership.guild_id)
+        if guild is not None:
+            my_guild = _guild_payload(db, guild, viewer=user)
+            if membership.role in ("leader", "deputy"):
+                requests = db.scalars(select(GuildJoinRequest).where(
+                    GuildJoinRequest.guild_id == guild.id)).all()
+                for req in requests:
+                    target = db.get(User, req.user_id)
+                    if target is not None:
+                        join_requests.append({
+                            "user_id": target.id, "username": target.username,
+                            "display_name": target.display_name,
+                            "level": services.clamp_level(target.profile.level) if target.profile else 1,
+                            "created_at": services._iso(req.created_at),
+                        })
+    pending_ids = [r.guild_id for r in db.scalars(select(GuildJoinRequest).where(
+        GuildJoinRequest.user_id == user.id)).all()]
+    return {
+        "guilds": [_guild_payload(db, g, viewer=user) for g in guilds],
+        "my_guild": my_guild,
+        "join_requests": join_requests,
+        "pending_guild_ids": pending_ids,
+        "create_cost_gold": GUILD_CREATE_COST_GOLD,
+        "profile": services.profile_payload(user.profile),
+    }
+
+
+@app.post("/api/guilds")
+def create_guild(payload: GuildCreateRequest,
+                 user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    rate_limit(f"guild-create:{user.id}", limit=5, window_seconds=3600)
+    if _my_membership(db, user.id) is not None:
+        raise HTTPException(status_code=400, detail="Bạn đã ở trong một bang hội rồi")
+    if not payload.name:
+        raise HTTPException(status_code=400, detail="Tên bang không được trống")
+    if db.scalar(select(Guild.id).where(func.lower(Guild.name) == payload.name.lower())):
+        raise HTTPException(status_code=400, detail="Tên bang đã được sử dụng")
+    if db.scalar(select(Guild.id).where(Guild.tag == payload.tag)):
+        raise HTTPException(status_code=400, detail="Tag bang đã được sử dụng")
+    profile = user.profile
+    if profile.bank_gold < GUILD_CREATE_COST_GOLD:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Tạo bang cần {GUILD_CREATE_COST_GOLD} vàng (bạn có {profile.bank_gold})")
+    profile.bank_gold -= GUILD_CREATE_COST_GOLD
+    guild = Guild(name=payload.name, tag=payload.tag,
+                  description=payload.description, leader_id=user.id,
+                  is_open=payload.is_open, level=1, points=0)
+    db.add(guild)
+    db.flush()
+    db.add(GuildMember(guild_id=guild.id, user_id=user.id, role="leader"))
+    db.flush()
+    _sync_guild_buff(db, guild)
+    db.commit(); db.refresh(guild); db.refresh(profile)
+    return {"guild": _guild_payload(db, guild, viewer=user),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/guilds/{guild_id}/join")
+def join_guild(guild_id: int, user: User = Depends(get_current_user),
+               db: Session = Depends(get_db)):
+    if _my_membership(db, user.id) is not None:
+        raise HTTPException(status_code=400, detail="Bạn đã ở trong một bang hội rồi")
+    guild = db.get(Guild, guild_id)
+    if guild is None:
+        raise HTTPException(status_code=404, detail="Bang hội không tồn tại")
+    member_count = db.scalar(select(func.count(GuildMember.id)).where(
+        GuildMember.guild_id == guild.id)) or 0
+    if member_count >= GUILD_MAX_MEMBERS:
+        raise HTTPException(status_code=400, detail="Bang đã đầy thành viên")
+    if not guild.is_open:
+        existing = db.scalar(select(GuildJoinRequest).where(
+            GuildJoinRequest.guild_id == guild.id,
+            GuildJoinRequest.user_id == user.id))
+        if existing is None:
+            db.add(GuildJoinRequest(guild_id=guild.id, user_id=user.id))
+            db.commit()
+        return {"status": "pending", "guild": _guild_payload(db, guild, viewer=user),
+                "message": "Đã gửi đơn xin vào bang, chờ bang chủ/phó bang duyệt."}
+    db.add(GuildMember(guild_id=guild.id, user_id=user.id, role="member"))
+    db.flush()
+    _sync_guild_buff(db, guild)
+    db.commit(); db.refresh(guild)
+    return {"status": "joined", "guild": _guild_payload(db, guild, viewer=user),
+            "profile": services.profile_payload(user.profile)}
+
+
+@app.post("/api/guilds/requests/approve")
+def approve_join_request(payload: GuildMemberActionRequest,
+                         user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)):
+    membership = _my_membership(db, user.id)
+    if membership is None or membership.role not in ("leader", "deputy"):
+        raise HTTPException(status_code=403, detail="Chỉ bang chủ/phó bang mới duyệt đơn")
+    guild = db.get(Guild, membership.guild_id)
+    request_row = db.scalar(select(GuildJoinRequest).where(
+        GuildJoinRequest.guild_id == guild.id,
+        GuildJoinRequest.user_id == payload.user_id))
+    if request_row is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn xin vào bang")
+    if _my_membership(db, payload.user_id) is not None:
+        db.delete(request_row); db.commit()
+        raise HTTPException(status_code=400, detail="Người này đã ở trong bang khác")
+    db.delete(request_row)
+    db.add(GuildMember(guild_id=guild.id, user_id=payload.user_id, role="member"))
+    db.flush()
+    _sync_guild_buff(db, guild)
+    db.commit(); db.refresh(guild)
+    return {"guild": _guild_payload(db, guild, viewer=user)}
+
+
+@app.post("/api/guilds/requests/reject")
+def reject_join_request(payload: GuildMemberActionRequest,
+                        user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    membership = _my_membership(db, user.id)
+    if membership is None or membership.role not in ("leader", "deputy"):
+        raise HTTPException(status_code=403, detail="Chỉ bang chủ/phó bang mới duyệt đơn")
+    request_row = db.scalar(select(GuildJoinRequest).where(
+        GuildJoinRequest.guild_id == membership.guild_id,
+        GuildJoinRequest.user_id == payload.user_id))
+    if request_row is not None:
+        db.delete(request_row)
+        db.commit()
+    guild = db.get(Guild, membership.guild_id)
+    return {"guild": _guild_payload(db, guild, viewer=user)}
+
+
+@app.post("/api/guilds/leave")
+def leave_guild(user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    membership = _my_membership(db, user.id)
+    if membership is None:
+        raise HTTPException(status_code=400, detail="Bạn chưa ở trong bang hội nào")
+    if membership.role == "leader":
+        raise HTTPException(
+            status_code=400,
+            detail="Bang chủ không rời bang trực tiếp được — hãy giải tán bang hoặc chuyển quyền trước")
+    _clear_guild_buff(db, user.id)
+    db.delete(membership)
+    db.commit()
+    return {"status": "left", "profile": services.profile_payload(user.profile)}
+
+
+@app.post("/api/guilds/kick")
+def kick_member(payload: GuildMemberActionRequest,
+                user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    membership = _my_membership(db, user.id)
+    if membership is None or membership.role != "leader":
+        raise HTTPException(status_code=403, detail="Chỉ bang chủ mới đuổi thành viên")
+    if payload.user_id == user.id:
+        raise HTTPException(status_code=400, detail="Không thể tự đuổi chính mình")
+    target = db.scalar(select(GuildMember).where(
+        GuildMember.guild_id == membership.guild_id,
+        GuildMember.user_id == payload.user_id))
+    if target is None:
+        raise HTTPException(status_code=404, detail="Thành viên không ở trong bang")
+    _clear_guild_buff(db, payload.user_id)
+    db.delete(target)
+    db.commit()
+    guild = db.get(Guild, membership.guild_id)
+    return {"guild": _guild_payload(db, guild, viewer=user)}
+
+
+@app.post("/api/guilds/role")
+def set_member_role(payload: GuildRoleRequest,
+                    user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    if payload.role not in ("deputy", "member"):
+        raise HTTPException(status_code=400, detail="role phải là deputy hoặc member")
+    membership = _my_membership(db, user.id)
+    if membership is None or membership.role != "leader":
+        raise HTTPException(status_code=403, detail="Chỉ bang chủ mới bổ nhiệm phó bang")
+    target = db.scalar(select(GuildMember).where(
+        GuildMember.guild_id == membership.guild_id,
+        GuildMember.user_id == payload.user_id))
+    if target is None or target.role == "leader":
+        raise HTTPException(status_code=404, detail="Thành viên không hợp lệ")
+    target.role = payload.role
+    db.flush()
+    guild = db.get(Guild, membership.guild_id)
+    _sync_guild_buff(db, guild)
+    db.commit(); db.refresh(guild)
+    return {"guild": _guild_payload(db, guild, viewer=user)}
+
+
+@app.delete("/api/guilds/mine")
+def disband_guild(user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    membership = _my_membership(db, user.id)
+    if membership is None or membership.role != "leader":
+        raise HTTPException(status_code=403, detail="Chỉ bang chủ mới giải tán bang")
+    guild = db.get(Guild, membership.guild_id)
+    member_ids = [m.user_id for m in db.scalars(select(GuildMember).where(
+        GuildMember.guild_id == guild.id)).all()]
+    for member_id in member_ids:
+        _clear_guild_buff(db, member_id)
+    # Xóa thủ công các bảng con (SQLite test không bật FK cascade).
+    for model in (GuildChatMessage, GuildJoinRequest, GuildBossState, GuildMember):
+        for row in db.scalars(select(model).where(model.guild_id == guild.id)).all():
+            db.delete(row)
+    db.delete(guild)
+    db.commit()
+    return {"status": "disbanded", "profile": services.profile_payload(user.profile)}
+
+
+@app.get("/api/guilds/chat")
+def get_guild_chat(user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    membership = _my_membership(db, user.id)
+    if membership is None:
+        raise HTTPException(status_code=400, detail="Bạn chưa ở trong bang hội nào")
+    rows = db.scalars(select(GuildChatMessage).where(
+        GuildChatMessage.guild_id == membership.guild_id)
+        .order_by(GuildChatMessage.id.desc()).limit(50)).all()
+    messages = [{
+        "id": row.id, "user_id": row.user_id, "username": row.username,
+        "display_name": row.display_name, "message": row.message,
+        "created_at": services._iso(row.created_at),
+    } for row in reversed(rows)]
+    return {"messages": messages}
+
+
+@app.post("/api/guilds/chat")
+def post_guild_chat(payload: GuildChatRequest,
+                    user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    rate_limit(f"guild-chat:{user.id}", limit=20, window_seconds=60)
+    membership = _my_membership(db, user.id)
+    if membership is None:
+        raise HTTPException(status_code=400, detail="Bạn chưa ở trong bang hội nào")
+    row = GuildChatMessage(guild_id=membership.guild_id, user_id=user.id,
+                           username=user.username, display_name=user.display_name,
+                           message=payload.message)
+    db.add(row)
+    db.commit(); db.refresh(row)
+    return {"message": {"id": row.id, "user_id": row.user_id,
+                        "username": row.username, "display_name": row.display_name,
+                        "message": row.message,
+                        "created_at": services._iso(row.created_at)}}
+
+
+@app.post("/api/guilds/contribute")
+def contribute_guild(payload: GuildContributeRequest,
+                     user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    rate_limit(f"guild-contribute:{user.id}", limit=30, window_seconds=300)
+    if payload.currency not in ("gold", "gems"):
+        raise HTTPException(status_code=400, detail="currency phải là gold hoặc gems")
+    membership = _my_membership(db, user.id)
+    if membership is None:
+        raise HTTPException(status_code=400, detail="Bạn chưa ở trong bang hội nào")
+    guild = db.get(Guild, membership.guild_id)
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if payload.currency == "gold":
+        if profile.bank_gold < payload.amount:
+            raise HTTPException(status_code=400, detail="Không đủ vàng")
+        profile.bank_gold -= payload.amount
+        points = payload.amount // 100
+    else:
+        if save["gems"] < payload.amount:
+            raise HTTPException(status_code=400, detail="Không đủ kim cương")
+        save["gems"] -= payload.amount
+        points = payload.amount * 2
+    if points <= 0:
+        raise HTTPException(status_code=400,
+                            detail="Cống hiến tối thiểu 100 vàng hoặc 1 kim cương")
+    level_before = guild.level
+    guild.points += points
+    guild.level = services.guild_level_for_points(guild.points)
+    membership.contribution += points
+    profile.save_data = save
+    db.flush()
+    _sync_guild_buff(db, guild)
+    db.commit(); db.refresh(guild); db.refresh(profile)
+    return {"points_gained": points, "guild_level_before": level_before,
+            "guild": _guild_payload(db, guild, viewer=user),
+            "profile": services.profile_payload(profile)}
+
+
+def _guild_boss_today(db: Session, guild: Guild) -> GuildBossState:
+    today = services.today_vn_str()
+    state = db.scalar(select(GuildBossState).where(
+        GuildBossState.guild_id == guild.id,
+        GuildBossState.boss_date == today))
+    if state is None:
+        member_count = db.scalar(select(func.count(GuildMember.id)).where(
+            GuildMember.guild_id == guild.id)) or 1
+        state = GuildBossState(
+            guild_id=guild.id, boss_date=today,
+            boss_name=services.guild_boss_name_for_date(today),
+            max_hp=services.guild_boss_hp(guild.level, member_count),
+            damage_total=0, defeated=False, contributions={})
+        db.add(state)
+        db.flush()
+    return state
+
+
+def _guild_boss_payload(db: Session, state: GuildBossState, viewer_id: int) -> dict:
+    contributions = state.contributions or {}
+    rows = []
+    for uid_str, entry in contributions.items():
+        target = db.get(User, int(uid_str))
+        rows.append({
+            "user_id": int(uid_str),
+            "username": target.username if target else uid_str,
+            "display_name": target.display_name if target else uid_str,
+            "damage": int(entry.get("damage", 0)),
+            "attempts": int(entry.get("attempts", 0)),
+            "claimed": bool(entry.get("claimed", False)),
+        })
+    rows.sort(key=lambda r: -r["damage"])
+    for idx, row in enumerate(rows, start=1):
+        row["rank"] = idx
+    mine = contributions.get(str(viewer_id)) or {}
+    return {
+        "id": state.id, "date": state.boss_date, "boss_name": state.boss_name,
+        "max_hp": state.max_hp,
+        "current_hp": max(0, state.max_hp - state.damage_total),
+        "damage_total": state.damage_total, "defeated": state.defeated,
+        "contributions": rows,
+        "my_damage": int(mine.get("damage", 0)),
+        "my_attempts": int(mine.get("attempts", 0)),
+        "attempts_left": max(0, 3 - int(mine.get("attempts", 0))),
+        "can_claim": state.defeated and int(mine.get("damage", 0)) > 0
+        and not mine.get("claimed"),
+    }
+
+
+@app.get("/api/guilds/boss")
+def get_guild_boss(user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    membership = _my_membership(db, user.id)
+    if membership is None:
+        raise HTTPException(status_code=400, detail="Bạn chưa ở trong bang hội nào")
+    guild = db.get(Guild, membership.guild_id)
+    state = _guild_boss_today(db, guild)
+    db.commit(); db.refresh(state)
+    return {"boss": _guild_boss_payload(db, state, user.id),
+            "guild": _guild_payload(db, guild, viewer=user)}
+
+
+@app.post("/api/guilds/boss/damage")
+def submit_guild_boss_damage(payload: BossDamageRequest,
+                             user: User = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    rate_limit(f"guild-boss:{user.id}", limit=20, window_seconds=300)
+    membership = _my_membership(db, user.id)
+    if membership is None:
+        raise HTTPException(status_code=400, detail="Bạn chưa ở trong bang hội nào")
+    guild = db.get(Guild, membership.guild_id)
+    state = _guild_boss_today(db, guild)
+    if state.defeated:
+        raise HTTPException(status_code=400, detail="Boss bang hôm nay đã bị hạ, nhận thưởng nhé!")
+    contributions = dict(state.contributions or {})
+    mine = dict(contributions.get(str(user.id)) or
+                {"damage": 0, "attempts": 0, "claimed": False})
+    processed = mine.get("processed_keys") or []
+    if payload.idempotency_key in processed:
+        return {"boss": _guild_boss_payload(db, state, user.id), "duplicate": True}
+    if mine["attempts"] >= 3:
+        raise HTTPException(status_code=400, detail="Đã hết 3 lượt đánh boss bang hôm nay")
+    profile = user.profile
+    character = services.character_payload(profile)
+    cap = services.damage_cap(payload.duration_seconds,
+                              (character["final_stats"] or {}).get("damage", 30))
+    if payload.damage > cap:
+        raise HTTPException(status_code=400, detail="Sát thương nộp lên quá cao so với thời gian trận")
+    remaining = max(0, state.max_hp - state.damage_total)
+    applied = min(payload.damage, remaining)
+    state.damage_total += applied
+    if state.damage_total >= state.max_hp:
+        state.defeated = True
+    mine["damage"] = int(mine.get("damage", 0)) + applied
+    mine["attempts"] = int(mine.get("attempts", 0)) + 1
+    mine["processed_keys"] = (processed + [payload.idempotency_key])[-10:]
+    contributions[str(user.id)] = mine
+    state.contributions = contributions
+    save = services.ensure_save_data(profile)
+    pet_progress = services.grant_pet_xp(save, 50)
+    profile.save_data = save
+    db.commit(); db.refresh(state); db.refresh(profile)
+    return {"boss": _guild_boss_payload(db, state, user.id),
+            "damage_applied": applied, "defeated": state.defeated,
+            "pet": pet_progress, "duplicate": False,
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/guilds/boss/claim")
+def claim_guild_boss(user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    membership = _my_membership(db, user.id)
+    if membership is None:
+        raise HTTPException(status_code=400, detail="Bạn chưa ở trong bang hội nào")
+    guild = db.get(Guild, membership.guild_id)
+    state = _guild_boss_today(db, guild)
+    contributions = dict(state.contributions or {})
+    mine = dict(contributions.get(str(user.id)) or {})
+    if not state.defeated:
+        raise HTTPException(status_code=400, detail="Boss bang chưa bị hạ")
+    if int(mine.get("damage", 0)) <= 0:
+        raise HTTPException(status_code=400, detail="Bạn chưa gây sát thương lên boss bang hôm nay")
+    if mine.get("claimed"):
+        raise HTTPException(status_code=400, detail="Bạn đã nhận thưởng boss bang hôm nay rồi")
+    rewards = services.guild_boss_reward(int(mine["damage"]),
+                                         state.damage_total, True)
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    profile.bank_gold += rewards["gold"]
+    save["gems"] += rewards["gems"]
+    save["enhancement_stones"] += rewards["stones"]
+    save["pet_eggs"] += rewards["eggs"]
+    mine["claimed"] = True
+    contributions[str(user.id)] = mine
+    state.contributions = contributions
+    profile.save_data = save
+    db.commit(); db.refresh(state); db.refresh(profile)
+    return {"rewards": rewards, "boss": _guild_boss_payload(db, state, user.id),
+            "profile": services.profile_payload(profile)}
+
+
+# =====================================================================
+# GÓI 3 — Boss thế giới / Sự kiện / Điểm danh / Tháp vô tận
+# =====================================================================
+def _world_boss_event_for_slot(db: Session, slot: dict) -> WorldBossEvent:
+    event = db.scalar(select(WorldBossEvent).where(
+        WorldBossEvent.slot_key == slot["slot_key"]))
+    if event is None:
+        event = WorldBossEvent(
+            slot_key=slot["slot_key"], boss_name=slot["boss_name"],
+            max_hp=services.world_boss_hp_for_slot(slot["slot_key"]),
+            damage_total=0, defeated=False, manual=False,
+            starts_at=slot["starts_at"], ends_at=slot["ends_at"])
+        db.add(event)
+        db.flush()
+    return event
+
+
+def _active_world_boss(db: Session) -> WorldBossEvent | None:
+    """Đợt boss đang diễn ra: ưu tiên đợt admin mở thủ công còn hạn."""
+    now = services.datetime.now(services.timezone.utc)
+    manual = db.scalars(select(WorldBossEvent).where(
+        WorldBossEvent.manual.is_(True)).order_by(
+        WorldBossEvent.id.desc())).all()
+    for event in manual:
+        ends = event.ends_at
+        if ends.tzinfo is None:
+            ends = ends.replace(tzinfo=services.timezone.utc)
+        starts = event.starts_at
+        if starts.tzinfo is None:
+            starts = starts.replace(tzinfo=services.timezone.utc)
+        if starts <= now < ends:
+            return event
+    schedule = services.world_boss_schedule(now)
+    if schedule["active"] is not None:
+        return _world_boss_event_for_slot(db, schedule["active"])
+    return None
+
+
+def _world_boss_payload(db: Session, event: WorldBossEvent | None,
+                        viewer_id: int | None) -> dict | None:
+    if event is None:
+        return None
+    rows = db.scalars(select(WorldBossDamage).where(
+        WorldBossDamage.event_id == event.id)
+        .order_by(WorldBossDamage.damage.desc())).all()
+    leaderboard = []
+    my_row = None
+    for idx, row in enumerate(rows, start=1):
+        entry = {"rank": idx, "user_id": row.user_id, "username": row.username,
+                 "display_name": row.display_name, "damage": row.damage,
+                 "attempts": row.attempts, "claimed": row.claimed}
+        leaderboard.append(entry)
+        if viewer_id is not None and row.user_id == viewer_id:
+            my_row = entry
+    now = services.datetime.now(services.timezone.utc)
+    ends = event.ends_at
+    if ends.tzinfo is None:
+        ends = ends.replace(tzinfo=services.timezone.utc)
+    ended = now >= ends
+    return {
+        "id": event.id, "slot_key": event.slot_key,
+        "boss_name": event.boss_name, "max_hp": event.max_hp,
+        "current_hp": max(0, event.max_hp - event.damage_total),
+        "damage_total": event.damage_total, "defeated": event.defeated,
+        "manual": event.manual,
+        "starts_at": services._iso(event.starts_at),
+        "ends_at": services._iso(event.ends_at),
+        "ended": ended,
+        "leaderboard": leaderboard[:50],
+        "my": my_row,
+        "can_claim": bool(my_row and my_row["damage"] > 0 and not my_row["claimed"]
+                          and (event.defeated or ended)),
+    }
+
+
+@app.get("/api/world-boss")
+def get_world_boss(me_user: User | None = Depends(get_optional_user),
+                   db: Session = Depends(get_db)):
+    now = services.datetime.now(services.timezone.utc)
+    schedule = services.world_boss_schedule(now)
+    active_event = _active_world_boss(db)
+    previous_payload = None
+    if schedule["previous"] is not None:
+        prev_event = db.scalar(select(WorldBossEvent).where(
+            WorldBossEvent.slot_key == schedule["previous"]["slot_key"]))
+        if prev_event is not None and (active_event is None or prev_event.id != active_event.id):
+            previous_payload = _world_boss_payload(
+                db, prev_event, me_user.id if me_user else None)
+    db.commit()
+    next_slot = schedule["next"]
+    return {
+        "active": _world_boss_payload(db, active_event, me_user.id if me_user else None),
+        "previous": previous_payload,
+        "schedule": {
+            "hours_vn": schedule["hours_vn"],
+            "duration_minutes": schedule["duration_minutes"],
+            "next_boss_name": next_slot["boss_name"] if next_slot else None,
+            "next_starts_at": services._iso(next_slot["starts_at"]) if next_slot else None,
+        },
+        "event": services.weekly_event(now),
+    }
+
+
+@app.post("/api/world-boss/damage")
+def submit_world_boss_damage(payload: BossDamageRequest,
+                             user: User = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    rate_limit(f"world-boss:{user.id}", limit=20, window_seconds=300)
+    event = _active_world_boss(db)
+    if event is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Hiện không có đợt boss thế giới nào. Boss xuất hiện lúc 9h, 13h, 19h, 21h (giờ VN).")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    processed = save.get("world_boss_keys") or []
+    if payload.idempotency_key in processed:
+        return {"boss": _world_boss_payload(db, event, user.id), "duplicate": True}
+    if event.defeated:
+        raise HTTPException(status_code=400, detail="Boss thế giới đợt này đã bị hạ, nhận thưởng nhé!")
+    row = db.scalar(select(WorldBossDamage).where(
+        WorldBossDamage.event_id == event.id,
+        WorldBossDamage.user_id == user.id))
+    character = services.character_payload(profile, save)
+    cap = services.damage_cap(payload.duration_seconds,
+                              (character["final_stats"] or {}).get("damage", 30))
+    if payload.damage > cap:
+        raise HTTPException(status_code=400, detail="Sát thương nộp lên quá cao so với thời gian trận")
+    remaining = max(0, event.max_hp - event.damage_total)
+    applied = min(payload.damage, remaining)
+    event.damage_total += applied
+    if event.damage_total >= event.max_hp:
+        event.defeated = True
+    if row is None:
+        row = WorldBossDamage(event_id=event.id, user_id=user.id,
+                              username=user.username,
+                              display_name=user.display_name,
+                              damage=0, attempts=0, claimed=False)
+        db.add(row)
+    row.damage += applied
+    row.attempts += 1
+    save["world_boss_keys"] = (processed + [payload.idempotency_key])[-20:]
+    pet_progress = services.grant_pet_xp(save, 60)
+    profile.save_data = save
+    db.commit(); db.refresh(event); db.refresh(profile)
+    return {"boss": _world_boss_payload(db, event, user.id),
+            "damage_applied": applied, "defeated": event.defeated,
+            "pet": pet_progress, "duplicate": False,
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/world-boss/claim")
+def claim_world_boss(user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    # Nhận thưởng đợt đang diễn ra (đã hạ) hoặc đợt gần nhất đã kết thúc.
+    now = services.datetime.now(services.timezone.utc)
+    candidates = db.scalars(select(WorldBossEvent).order_by(
+        WorldBossEvent.id.desc()).limit(5)).all()
+    target_event = None
+    target_row = None
+    for event in candidates:
+        row = db.scalar(select(WorldBossDamage).where(
+            WorldBossDamage.event_id == event.id,
+            WorldBossDamage.user_id == user.id))
+        if row is None or row.damage <= 0 or row.claimed:
+            continue
+        ends = event.ends_at
+        if ends.tzinfo is None:
+            ends = ends.replace(tzinfo=services.timezone.utc)
+        if event.defeated or now >= ends:
+            target_event, target_row = event, row
+            break
+    if target_event is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Chưa có thưởng boss thế giới để nhận (boss chưa bị hạ hoặc bạn đã nhận rồi)")
+    rank = (db.scalar(select(func.count(WorldBossDamage.id)).where(
+        WorldBossDamage.event_id == target_event.id,
+        WorldBossDamage.damage > target_row.damage)) or 0) + 1
+    rewards = services.world_boss_reward(rank, target_row.damage,
+                                         target_event.defeated)
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    profile.bank_gold += rewards["gold"]
+    save["gems"] += rewards["gems"]
+    save["enhancement_stones"] += rewards["stones"]
+    save["pet_eggs"] += rewards["eggs"]
+    wing_granted = None
+    if rewards.get("wing"):
+        wing_id = rewards["wing"]
+        if wing_id in save["owned_wings"]:
+            save["enhancement_stones"] += 15
+            save["gems"] += 20
+            wing_granted = {"wing_id": wing_id, "duplicate": True,
+                            "converted_stones": 15, "converted_gems": 20}
+        else:
+            save["owned_wings"] = list(save["owned_wings"]) + [wing_id]
+            if not save.get("selected_wing"):
+                save["selected_wing"] = wing_id
+            wing_granted = {"wing_id": wing_id, "duplicate": False,
+                            "name": services.CATALOG_BY_ID[wing_id]["name"]}
+    target_row.claimed = True
+    profile.save_data = save
+    db.commit(); db.refresh(target_event); db.refresh(profile)
+    return {"rewards": rewards, "rank": rank, "wing": wing_granted,
+            "boss": _world_boss_payload(db, target_event, user.id),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/admin/world-boss/start")
+def admin_start_world_boss(payload: AdminWorldBossStartRequest,
+                           admin: User = Depends(require_admin),
+                           db: Session = Depends(get_db)):
+    """Admin mở đợt boss thế giới thủ công (demo/test ngoài lịch giờ)."""
+    now = services.datetime.now(services.timezone.utc)
+    event = WorldBossEvent(
+        slot_key=f"manual-{int(now.timestamp())}",
+        boss_name=payload.boss_name.strip() or "Ma Vương Thử Nghiệm",
+        max_hp=payload.max_hp, damage_total=0, defeated=False, manual=True,
+        starts_at=now,
+        ends_at=now + services.timedelta(minutes=payload.duration_minutes))
+    db.add(event)
+    services.write_audit(db, admin, "world_boss_start", "world_boss",
+                         event.slot_key, {"max_hp": payload.max_hp})
+    db.commit(); db.refresh(event)
+    return {"boss": _world_boss_payload(db, event, admin.id)}
+
+
+@app.get("/api/events")
+def get_events(user: User = Depends(get_current_user)):
+    save = services.ensure_save_data(user.profile)
+    return {
+        "event": services.weekly_event(),
+        "checkin": services.checkin_payload(save),
+        "profile": services.profile_payload(user.profile),
+    }
+
+
+@app.post("/api/events/checkin")
+def claim_checkin(user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    try:
+        reward = services.claim_checkin(save)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    profile.bank_gold += reward["gold"]
+    save["gems"] += reward["gems"]
+    save["enhancement_stones"] += reward["stones"]
+    save["pet_eggs"] += reward["eggs"]
+    profile.save_data = save
+    db.commit(); db.refresh(profile)
+    return {"reward": reward,
+            "checkin": services.checkin_payload(services.ensure_save_data(profile)),
+            "event": services.weekly_event(),
+            "profile": services.profile_payload(profile)}
+
+
+def _tower_leaderboard(db: Session, limit: int = 50) -> list[dict]:
+    rows = db.execute(
+        select(User, PlayerProfile)
+        .join(PlayerProfile, PlayerProfile.user_id == User.id)
+        .where(User.is_banned.is_(False))
+    ).all()
+    entries = []
+    for target, profile in rows:
+        save = services.ensure_save_data(profile)
+        tower = save.get("tower") or {}
+        entries.append({
+            "user_id": target.id, "username": target.username,
+            "display_name": target.display_name,
+            "avatar_color": target.avatar_color, "is_demo": target.is_demo,
+            "level": services.clamp_level(profile.level),
+            "class": save.get("character_class"),
+            "best_floor": int(tower.get("best_floor", 0)),
+            "total_runs": int(tower.get("total_runs", 0)),
+        })
+    entries.sort(key=lambda e: (-e["best_floor"], e["username"]))
+    for idx, entry in enumerate(entries, start=1):
+        entry["rank"] = idx
+    return entries[:limit]
+
+
+@app.get("/api/tower")
+def get_tower(user: User = Depends(get_current_user),
+              db: Session = Depends(get_db)):
+    save = services.ensure_save_data(user.profile)
+    return {"tower": {"best_floor": save["tower"]["best_floor"],
+                      "total_runs": save["tower"]["total_runs"]},
+            "leaderboard": _tower_leaderboard(db),
+            "profile": services.profile_payload(user.profile)}
+
+
+@app.post("/api/tower/submit")
+def submit_tower(payload: TowerSubmitRequest,
+                 user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    rate_limit(f"tower:{user.id}", limit=30, window_seconds=300)
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    tower = save["tower"]
+    if payload.idempotency_key in tower["processed_keys"]:
+        return {"duplicate": True, "rewards": {"gold": 0, "xp": 0, "gems": 0,
+                                              "stones": 0, "eggs": 0},
+                "tower": {"best_floor": tower["best_floor"],
+                          "total_runs": tower["total_runs"]},
+                "profile": services.profile_payload(profile)}
+    # Validate hợp lý: mỗi tầng cần thời gian/quái tối thiểu.
+    if payload.floor > payload.duration_seconds // 8 + 2:
+        raise HTTPException(status_code=400, detail="Số tầng quá cao so với thời gian leo tháp")
+    if payload.kills > payload.duration_seconds * 20 + 100:
+        raise HTTPException(status_code=400, detail="kills quá cao so với thời gian chơi")
+    if payload.floor > 0 and payload.kills < payload.floor * 2:
+        raise HTTPException(status_code=400, detail="kills quá thấp so với số tầng đã leo")
+    rewards = services.tower_rewards(payload.floor, payload.kills)
+    level_before = services.clamp_level(profile.level)
+    profile.bank_gold += rewards["gold"]
+    profile.xp += rewards["xp"]
+    profile.level = services.clamp_level(
+        max(level_before, services.level_for_xp(profile.xp)))
+    save["gems"] += rewards["gems"]
+    save["enhancement_stones"] += rewards["stones"]
+    save["pet_eggs"] += rewards["eggs"]
+    is_record = payload.floor > tower["best_floor"]
+    tower["best_floor"] = max(tower["best_floor"], payload.floor)
+    tower["total_runs"] += 1
+    tower["processed_keys"] = (tower["processed_keys"] + [payload.idempotency_key])[-50:]
+    pet_progress = services.grant_pet_xp(
+        save, services.pet_xp_for_run(payload.kills, payload.floor,
+                                      payload.floor // 5, False))
+    profile.save_data = save
+    db.commit(); db.refresh(profile)
+    return {"duplicate": False, "rewards": rewards, "is_record": is_record,
+            "floor": payload.floor,
+            "level": profile.level,
+            "levels_gained": max(0, profile.level - level_before),
+            "pet": pet_progress,
+            "tower": {"best_floor": tower["best_floor"],
+                      "total_runs": tower["total_runs"]},
+            "leaderboard": _tower_leaderboard(db),
+            "profile": services.profile_payload(profile)}
 
 
 # --------------------------------------------------------------- daily/quest
@@ -1197,6 +2375,26 @@ def admin_delete_user(
         db, admin, "user.delete", "user", target.id, {"username": username}
     )
     db.flush()  # ghi audit trước khi xóa user (admin_id của log khác -> SET NULL)
+    # Dọn bang hội: là bang chủ thì giải tán bang, còn lại rời bang.
+    membership = _my_membership(db, target.id)
+    if membership is not None:
+        if membership.role == "leader":
+            guild = db.get(Guild, membership.guild_id)
+            if guild is not None:
+                for member in db.scalars(select(GuildMember).where(
+                        GuildMember.guild_id == guild.id)).all():
+                    _clear_guild_buff(db, member.user_id)
+                    db.delete(member)
+                for model in (GuildChatMessage, GuildJoinRequest, GuildBossState):
+                    for row in db.scalars(select(model).where(
+                            model.guild_id == guild.id)).all():
+                        db.delete(row)
+                db.delete(guild)
+        else:
+            db.delete(membership)
+    for row in db.scalars(select(GuildJoinRequest).where(
+            GuildJoinRequest.user_id == target.id)).all():
+        db.delete(row)
     db.delete(target)
     db.commit()
     return {"ok": True}

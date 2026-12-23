@@ -22,6 +22,10 @@
     <button class="nav-btn active" data-view="play">Chơi</button>
     <button class="nav-btn" data-view="profile">Hồ sơ</button>
     <button class="nav-btn" data-view="character">Nhân vật</button>
+    <button class="nav-btn" data-view="companions">Pet · Cưỡi · Cánh</button>
+    <button class="nav-btn" data-view="arena">Đấu trường</button>
+    <button class="nav-btn" data-view="guild">Bang hội</button>
+    <button class="nav-btn" data-view="events">Sự kiện</button>
     <button class="nav-btn" data-view="leaderboard">Bảng xếp hạng</button>
     <button class="nav-btn" data-view="shop">Cửa hàng</button>
     <button class="nav-btn" data-view="wallet">Nạp kim cương</button>
@@ -69,6 +73,7 @@
               <div class="segmented" id="modeTabs">
                 <button class="seg-btn active" data-mode="defense">Thủ thành</button>
                 <button class="seg-btn" data-mode="hunt">Săn Boss</button>
+                <button class="seg-btn" data-mode="tower">Tháp vô tận</button>
               </div>
             </div>
             <div class="selection-group">
@@ -150,6 +155,7 @@
           <button class="btn" id="btnPause" disabled>Tạm dừng (P)</button>
           <button class="btn" id="btnBuild" disabled>Xây tháp (B)</button>
           <button class="btn" id="btnPotion" disabled>Bình máu (Q)</button>
+          <button class="btn hidden" id="btnRetreat">Rút lui / Nộp kết quả</button>
           <button class="btn" id="btnRestart" disabled>Chơi lại</button>
           <button class="btn btn-ghost" id="btnSound" aria-pressed="false">Âm thanh: Bật</button>
           <span class="controls-hint" id="controlsHint">Mẹo: đứng gần quái để hút XP/vàng, nhưng đừng để quái vây lâu đài.</span>
@@ -171,6 +177,9 @@
             <li><strong>1–4</strong> dùng kỹ năng lớp (mở mỗi 5 cấp tài khoản, tối đa cấp 60) · <strong>P</strong> tạm dừng · khi lên cấp trong ván, <strong>1/2/3</strong> chọn kỹ năng.</li>
             <li>Lên cấp tài khoản được <strong>5 điểm chỉ số</strong> để cộng dame/giáp/tầm đánh/phép/máu/tốc độ ở tab Nhân vật.</li>
             <li>Phó bản Săn Boss rơi <strong>đá cường hóa</strong> để đập đồ lên +15 trong Túi đồ.</li>
+            <li><strong>Pet</strong> đi theo đánh phụ + nhặt đồ gần nó; ấp trứng ở tab Pet · Cưỡi · Cánh. <strong>Thú cưỡi</strong> tự xuất hiện khi di chuyển (không cần phím), <strong>cánh</strong> vỗ sau lưng và đập +15 bằng đá.</li>
+            <li><strong>Đấu trường</strong>: đấu 1v1 với bản sao AI của người chơi khác, thắng cộng điểm ELO. <strong>Bang hội</strong>: chat, cống hiến nhận buff, đánh boss bang mỗi ngày.</li>
+            <li><strong>Boss thế giới</strong> xuất hiện 9h/13h/19h/21h (giờ VN) ở tab Sự kiện; <strong>Tháp vô tận</strong> leo tầng càng cao thưởng càng lớn, mỗi 5 tầng có boss.</li>
           </ul>
         </div>
         <div class="panel" id="runPanel">
@@ -194,6 +203,26 @@
   <!-- ============ NHÂN VẬT ============ -->
   <section id="view-character" class="view">
     <div id="characterContent"><p class="muted">Đang tải…</p></div>
+  </section>
+
+  <!-- ============ PET / THÚ CƯỠI / CÁNH ============ -->
+  <section id="view-companions" class="view">
+    <div id="companionsContent"><p class="muted">Đang tải…</p></div>
+  </section>
+
+  <!-- ============ ĐẤU TRƯỜNG PvP ============ -->
+  <section id="view-arena" class="view">
+    <div id="arenaContent"><p class="muted">Đang tải…</p></div>
+  </section>
+
+  <!-- ============ BANG HỘI ============ -->
+  <section id="view-guild" class="view">
+    <div id="guildContent"><p class="muted">Đang tải…</p></div>
+  </section>
+
+  <!-- ============ SỰ KIỆN / BOSS THẾ GIỚI ============ -->
+  <section id="view-events" class="view">
+    <div id="eventsContent"><p class="muted">Đang tải…</p></div>
   </section>
 
   <!-- ============ BẢNG XẾP HẠNG ============ -->

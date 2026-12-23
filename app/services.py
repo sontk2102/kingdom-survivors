@@ -299,6 +299,22 @@ def default_save_data() -> dict:
         "skill_loadout": [],
         "enhancement_stones": 0,
         "enhancements": {},
+        # Gói 1: pet / thú cưỡi / cánh / trứng.
+        "pets": {},  # pet_id -> {level, xp, shards}
+        "selected_pet": None,
+        "pet_eggs": 0,
+        "owned_mounts": [],
+        "selected_mount": None,
+        "owned_wings": [],
+        "selected_wing": None,
+        "wing_enhancements": {},
+        # Gói 2: đấu trường + snapshot buff bang (đồng bộ khi thao tác bang).
+        "arena": {"rating": 1000, "wins": 0, "losses": 0,
+                  "date": None, "matches_today": 0},
+        "guild_buff": None,  # {guild_id, name, tag, role, level, damage_pct, hp_pct, speed_pct}
+        # Gói 3: tháp vô tận + điểm danh 7 ngày.
+        "tower": {"best_floor": 0, "total_runs": 0, "processed_keys": []},
+        "checkin": {"last_date": None, "day": 0},
         "achievements": [],
         "daily": {
             "date": None,
@@ -383,6 +399,66 @@ def ensure_save_data(profile: PlayerProfile) -> dict:
         for item_id, level in enhancements.items()
         if item_id in CATALOG_BY_ID and CATALOG_BY_ID[item_id].get("kind") == "equipment"
         and _safe_int(level) > 0
+    }
+    # --- Gói 1/2/3: chuẩn hóa pet, cưỡi, cánh, arena, tháp, điểm danh ---
+    pets = data.get("pets")
+    if not isinstance(pets, dict):
+        pets = {}
+    clean_pets = {}
+    for pet_id, state in pets.items():
+        if pet_id not in PET_BY_ID or not isinstance(state, dict):
+            continue
+        clean_pets[pet_id] = {
+            "level": max(1, min(PET_MAX_LEVEL, _safe_int(state.get("level", 1), 1))),
+            "xp": _safe_int(state.get("xp", 0)),
+            "shards": _safe_int(state.get("shards", 0)),
+        }
+    data["pets"] = clean_pets
+    if data.get("selected_pet") is not None and data.get("selected_pet") not in clean_pets:
+        data["selected_pet"] = next(iter(clean_pets), None)
+    data["pet_eggs"] = _safe_int(data.get("pet_eggs", 0))
+    data["owned_mounts"] = [m for m in (data.get("owned_mounts") or []) if m in MOUNT_IDS]
+    if data.get("selected_mount") is not None and data.get("selected_mount") not in data["owned_mounts"]:
+        data["selected_mount"] = data["owned_mounts"][0] if data["owned_mounts"] else None
+    data["owned_wings"] = [w for w in (data.get("owned_wings") or []) if w in WING_IDS]
+    if data.get("selected_wing") is not None and data.get("selected_wing") not in data["owned_wings"]:
+        data["selected_wing"] = data["owned_wings"][0] if data["owned_wings"] else None
+    wing_enh = data.get("wing_enhancements")
+    if not isinstance(wing_enh, dict):
+        wing_enh = {}
+    data["wing_enhancements"] = {
+        wid: min(MAX_ENHANCEMENT, _safe_int(level))
+        for wid, level in wing_enh.items()
+        if wid in WING_IDS and _safe_int(level) > 0
+    }
+    arena = data.get("arena")
+    if not isinstance(arena, dict):
+        arena = {}
+    data["arena"] = {
+        "rating": max(100, _safe_int(arena.get("rating", 1000), 1000)),
+        "wins": _safe_int(arena.get("wins", 0)),
+        "losses": _safe_int(arena.get("losses", 0)),
+        "date": arena.get("date") if isinstance(arena.get("date"), str) else None,
+        "matches_today": _safe_int(arena.get("matches_today", 0)),
+    }
+    guild_buff = data.get("guild_buff")
+    data["guild_buff"] = guild_buff if isinstance(guild_buff, dict) else None
+    tower = data.get("tower")
+    if not isinstance(tower, dict):
+        tower = {}
+    processed = tower.get("processed_keys")
+    data["tower"] = {
+        "best_floor": _safe_int(tower.get("best_floor", 0)),
+        "total_runs": _safe_int(tower.get("total_runs", 0)),
+        "processed_keys": [k for k in processed if isinstance(k, str)][-50:]
+        if isinstance(processed, list) else [],
+    }
+    checkin = data.get("checkin")
+    if not isinstance(checkin, dict):
+        checkin = {}
+    data["checkin"] = {
+        "last_date": checkin.get("last_date") if isinstance(checkin.get("last_date"), str) else None,
+        "day": max(0, min(7, _safe_int(checkin.get("day", 0)))),
     }
     progress = data.get("map_progress")
     data["map_progress"] = progress if isinstance(progress, dict) else {}
@@ -526,6 +602,36 @@ SHOP_CATALOG = [
           [200], rarity="rare", heal_pct=100),
     _item("potion_elixir", "consumable", "Tiên dược", "Hồi đầy máu và tăng tốc chạy tạm thời (phím Q).",
           [25], currency="gems", rarity="epic", heal_pct=100),
+    # Trứng pet: ấp ra pet ngẫu nhiên theo phẩm chất (server quay).
+    _item("pet_egg", "material", "Trứng pet bí ẩn",
+          "Ấp trứng nhận pet ngẫu nhiên (xanh lá/xanh lam/tím/vàng). Boss săn boss cũng rơi trứng.",
+          [80], currency="gems", rarity="epic", egg_amount=1),
+    # Thú cưỡi: tăng tốc độ + chỉ số phụ, cưỡi tự động khi di chuyển.
+    _item("mount_horse", "mount", "Ngựa chiến hoàng gia", "Ngựa chiến khỏe, chạy nhanh hơn hẳn đi bộ.",
+          [1200], rarity="common",
+          stats={"speed_pct": 10, "max_hp": 30}, visual={"body": "#8a5a33", "mane": "#5a3a1e", "kind": "horse"}),
+    _item("mount_snow_wolf", "mount", "Sói tuyết", "Sói tuyết phương bắc, nhanh và dữ tợn.",
+          [2500], rarity="rare",
+          stats={"speed_pct": 16, "damage_pct": 5, "crit_pct": 3}, visual={"body": "#dfe9f5", "mane": "#9fb6cc", "kind": "wolf"}),
+    _item("mount_unicorn", "mount", "Kỳ lân ánh sáng", "Kỳ lân thần thánh, hào quang hồi phục và may mắn.",
+          [160], currency="gems", rarity="epic",
+          stats={"speed_pct": 22, "max_hp": 80, "magic": 12, "gold_pct": 8}, visual={"body": "#f5eefc", "mane": "#ec7fb0", "kind": "unicorn"}),
+    _item("mount_dragon", "mount", "Rồng bay hoàng kim", "Cưỡi rồng bay — tốc độ và sức mạnh huyền thoại.",
+          [350], currency="gems", rarity="legendary",
+          stats={"speed_pct": 30, "damage_pct": 14, "max_hp": 140, "armor": 8}, visual={"body": "#b91c1c", "mane": "#fbbf24", "kind": "dragon"}),
+    # Cánh: cộng chỉ số, đập +N bằng đá như trang bị.
+    _item("wing_feather", "wing", "Cánh lông vũ", "Đôi cánh trắng nhẹ, bay lượn trên chiến trường.",
+          [900], rarity="common",
+          stats={"speed_pct": 5, "max_hp": 25, "damage_pct": 3}, visual={"color": "#eef4fb", "accent": "#b9c9dc", "kind": "feather"}),
+    _item("wing_frost", "wing", "Cánh băng pha lê", "Cánh băng trong suốt, lạnh giá và sắc bén.",
+          [2200], rarity="rare",
+          stats={"speed_pct": 8, "armor": 8, "magic": 10, "damage_pct": 6}, visual={"color": "#8fd8f2", "accent": "#dff6ff", "kind": "crystal"}),
+    _item("wing_void", "wing", "Cánh hư không", "Cánh tím đen hút ánh sáng, tăng mạnh sát thương.",
+          [170], currency="gems", rarity="epic",
+          stats={"speed_pct": 11, "damage_pct": 14, "crit_pct": 6, "max_hp": 60}, visual={"color": "#5b21b6", "accent": "#c084fc", "kind": "void"}),
+    _item("wing_dragon", "wing", "Cánh rồng hoàng kim", "Cánh rồng vàng huyền thoại — biểu tượng của vua.",
+          [380], currency="gems", rarity="legendary",
+          stats={"speed_pct": 15, "damage_pct": 22, "armor": 14, "max_hp": 120, "magic": 16}, visual={"color": "#b91c1c", "accent": "#fbbf24", "kind": "dragon"}),
     # Đá cường hóa để đập đồ +N (kiếm chủ yếu từ phó bản săn boss).
     _item("enhancement_stone_pack", "material", "Gói đá cường hóa x5",
           "5 đá cường hóa dùng để đập trang bị lên +N. Săn boss rơi đá miễn phí.",
@@ -539,6 +645,8 @@ for _catalog_item in SHOP_CATALOG:
         _catalog_item["rarity_color"] = RARITY_INFO[_rarity]["color"]
 EQUIPMENT_IDS = [i["id"] for i in SHOP_CATALOG if i["kind"] == "equipment"]
 CONSUMABLE_IDS = [i["id"] for i in SHOP_CATALOG if i["kind"] == "consumable"]
+MOUNT_IDS = [i["id"] for i in SHOP_CATALOG if i["kind"] == "mount"]
+WING_IDS = [i["id"] for i in SHOP_CATALOG if i["kind"] == "wing"]
 
 
 def equipped_weapon_type(save: dict) -> str:
@@ -669,6 +777,12 @@ def character_payload(profile: PlayerProfile, save: dict | None = None) -> dict:
                 class_info["base_stats"][key]
                 + class_info["growth"][key] * (level - 1), 2)
         equip = equipment_stats(save)
+        # Pet + thú cưỡi + cánh cộng thật vào chỉ số cuối.
+        companion = companion_stats(save)
+        for key, value in companion.items():
+            if key in equip:
+                equip[key] = round(equip[key] + value, 2)
+        guild_buff = save.get("guild_buff") or {}
         upgrades = save.get("upgrades") or {}
         passive = passive_skill_stats(class_id, level)
         alloc_bonus = {key: allocation[key] * STAT_POINT_VALUES[key] for key in STAT_KEYS}
@@ -676,14 +790,17 @@ def character_payload(profile: PlayerProfile, save: dict | None = None) -> dict:
         damage *= (1 + equip.get("damage_pct", 0) / 100)
         damage *= (1 + 0.12 * _safe_int(upgrades.get("power", 0)))
         damage *= (1 + passive.get("damage_pct", 0) / 100)
+        damage *= (1 + float(guild_buff.get("damage_pct", 0) or 0) / 100)
         magic = (base_stats["magic"] + alloc_bonus["magic"] + equip.get("magic", 0))
         magic *= (1 + equip.get("damage_pct", 0) / 100)
         magic *= (1 + passive.get("magic_pct", 0) / 100)
         hp = (base_stats["hp"] + alloc_bonus["hp"] + equip.get("max_hp", 0)
               + 30 * _safe_int(upgrades.get("vitality", 0)))
         hp *= (1 + passive.get("hp_pct", 0) / 100)
+        hp *= (1 + float(guild_buff.get("hp_pct", 0) or 0) / 100)
         speed = (base_stats["speed"] + alloc_bonus["speed"] + equip.get("speed", 0))
         speed *= (1 + equip.get("speed_pct", 0) / 100)
+        speed *= (1 + float(guild_buff.get("speed_pct", 0) or 0) / 100)
         speed *= (1 + 0.04 * _safe_int(upgrades.get("swiftness", 0)))
         speed *= (1 + passive.get("speed_pct", 0) / 100)
         range_value = base_stats["range"] + alloc_bonus["range"] + equip.get("range", 0)
@@ -695,7 +812,7 @@ def character_payload(profile: PlayerProfile, save: dict | None = None) -> dict:
             "range": round(range_value, 2),
             "magic": round(magic, 2),
             "hp": round(hp, 2),
-            "speed": round(min(speed, 340), 2),
+            "speed": round(min(speed, 430), 2),
             "crit": round(min(85, base_stats["crit"] + equip.get("crit_pct", 0)
                               + passive.get("crit", 0)), 2),
             "aoe_pct": round(equip.get("aoe_pct", 0) + passive.get("aoe_pct", 0), 2),
@@ -728,7 +845,19 @@ def character_payload(profile: PlayerProfile, save: dict | None = None) -> dict:
         "skills": skills,
         "unlocked_skill_ids": [sk["id"] for sk in skills if sk["unlocked"]],
         "skill_loadout": loadout,
-        "passive_stats": passive_skill_stats(class_id, level),
+        "passive_stats": {
+            **passive_skill_stats(class_id, level),
+            # Pet phượng hoàng/dơi cộng hồi sinh + hút máu vào bị động trong trận.
+            "lifesteal_pct": round(
+                passive_skill_stats(class_id, level).get("lifesteal_pct", 0)
+                + companion_stats(save).get("lifesteal_pct", 0), 2),
+            "revive": passive_skill_stats(class_id, level).get("revive", 0)
+            + int(companion_stats(save).get("revive", 0)),
+        },
+        "companions": companions_payload(profile, save),
+        "guild_buff": save.get("guild_buff"),
+        "arena": dict(save.get("arena") or {}),
+        "tower": dict(save.get("tower") or {}),
         "class_change_cost_gems": CLASS_CHANGE_COST_GEMS,
         "reset_stats_cost_gold": RESET_STATS_COST_GOLD,
         "enhancement_stones": _safe_int(save.get("enhancement_stones", 0)),
@@ -788,6 +917,7 @@ def shop_payload(profile: PlayerProfile) -> dict:
         "enhancements": dict(data["enhancements"]),
         "rarities": copy.deepcopy(RARITY_INFO),
         "catalog": copy.deepcopy(SHOP_CATALOG),
+        "companions": companions_payload(profile, data),
     }
 
 
@@ -922,9 +1052,19 @@ def roll_loot(seed_key: str, mode: str, game_map: dict, difficulty: str,
                          "rarity_color": RARITY_INFO.get(rarity, {}).get("color") if rarity else None,
                          "slot": None, "weapon_type": None, "amount": int(amount)})
 
+    def add_special(kind, amount, name, rarity, item_id=None):
+        loot.append({"kind": kind, "item_id": item_id, "name": name,
+                     "item_kind": kind, "rarity": rarity,
+                     "rarity_label": RARITY_INFO.get(rarity, {}).get("label"),
+                     "rarity_color": RARITY_INFO.get(rarity, {}).get("color"),
+                     "slot": None, "weapon_type": None, "amount": int(amount)})
+
     if mode == "hunt":
         for _ in range(max(0, boss_kills)):
             add_currency("gold", round(rng.randint(40, 110) * tier * mult), "Vàng")
+            # Trứng pet rơi từ boss săn boss (sự kiện tuần tăng tỉ lệ ở tầng trên).
+            if rng.random() < 0.28 + 0.04 * tier:
+                add_special("egg", 1, "Trứng pet bí ẩn", "epic")
             if rng.random() < 0.30 + 0.08 * mult:
                 add_currency("gems", rng.randint(2, 6) + tier, "Kim cương")
             # Mỗi boss: 75% rơi vật phẩm/trang bị, còn lại thêm vàng.
@@ -938,6 +1078,14 @@ def roll_loot(seed_key: str, mode: str, game_map: dict, difficulty: str,
         if won:
             add_item(pick_item(force_equipment=True))
             add_currency("gems", round((5 + tier * 3) * mult), "Kim cương")
+            # Thắng phó bản: cơ hội rơi cánh theo phẩm chất.
+            if rng.random() < 0.16 + 0.03 * tier:
+                wing_roll = rng.random()
+                wing_id = ("wing_dragon" if wing_roll < 0.03 + 0.01 * tier else
+                           "wing_void" if wing_roll < 0.16 else
+                           "wing_frost" if wing_roll < 0.45 else "wing_feather")
+                wing = CATALOG_BY_ID[wing_id]
+                add_special("wing", 1, wing["name"], wing["rarity"], item_id=wing_id)
         elif zones_cleared > 0 and rng.random() < 0.5:
             add_item(pick_item())
     else:
@@ -962,6 +1110,18 @@ def grant_loot(profile: PlayerProfile, save: dict, loot: list[dict]) -> None:
             save["gems"] = _safe_int(save.get("gems", 0)) + int(entry["amount"])
         elif entry["kind"] == "stones":
             save["enhancement_stones"] = _safe_int(save.get("enhancement_stones", 0)) + int(entry["amount"])
+        elif entry["kind"] == "egg":
+            save["pet_eggs"] = _safe_int(save.get("pet_eggs", 0)) + int(entry.get("amount", 1))
+        elif entry["kind"] == "wing" and entry.get("item_id") in WING_IDS:
+            wing_id = entry["item_id"]
+            if wing_id in save.get("owned_wings", []):
+                # Cánh trùng đổi thành đá + kim cương.
+                save["enhancement_stones"] = _safe_int(save.get("enhancement_stones", 0)) + 10
+                save["gems"] = _safe_int(save.get("gems", 0)) + 15
+            else:
+                save.setdefault("owned_wings", []).append(wing_id)
+                if not save.get("selected_wing"):
+                    save["selected_wing"] = wing_id
         elif entry["kind"] == "item" and entry.get("item_id") in CATALOG_BY_ID:
             item_id = entry["item_id"]
             save["inventory"][item_id] = save["inventory"].get(item_id, 0) + int(entry.get("amount", 1))
@@ -1117,6 +1277,19 @@ def profile_payload(profile: PlayerProfile) -> dict:
             "enhancement_stones": data["enhancement_stones"],
             "enhancements": dict(data["enhancements"]),
             "map_progress": copy.deepcopy(data["map_progress"]),
+            "pets": copy.deepcopy(data["pets"]),
+            "selected_pet": data["selected_pet"],
+            "pet_eggs": data["pet_eggs"],
+            "owned_mounts": list(data["owned_mounts"]),
+            "selected_mount": data["selected_mount"],
+            "owned_wings": list(data["owned_wings"]),
+            "selected_wing": data["selected_wing"],
+            "wing_enhancements": dict(data["wing_enhancements"]),
+            "companion_stats": companion_stats(data),
+            "arena": dict(data["arena"]),
+            "guild_buff": copy.deepcopy(data["guild_buff"]),
+            "tower": {"best_floor": data["tower"]["best_floor"],
+                      "total_runs": data["tower"]["total_runs"]},
             "achievements": list(data["achievements"]),
         },
     }
@@ -1216,6 +1389,517 @@ def recompute_profile_from_runs(db: Session, profile: PlayerProfile) -> None:
     profile.wins = sum(1 for r in runs if r.won)
 
 
+# =====================================================================
+# GÓI 1 — Pet + Thú cưỡi + Cánh
+# =====================================================================
+PET_MAX_LEVEL = 30
+PET_EVOLUTION_LEVELS = (10, 20, 30)  # mốc tiến hóa: cấp 10/20/30
+
+
+def _pet(pet_id, name, rarity, icon, description, skill_name, skill_desc,
+         stats, visual):
+    return {
+        "id": pet_id, "name": name, "rarity": rarity,
+        "rarity_label": RARITY_INFO[rarity]["label"],
+        "rarity_color": RARITY_INFO[rarity]["color"],
+        "icon": icon, "description": description,
+        "skill_name": skill_name, "skill_description": skill_desc,
+        "stats": stats, "visual": visual,
+    }
+
+
+# stats cộng cho chủ (scale theo cấp/tiến hóa); kỹ năng riêng chạy trong trận.
+PETS = [
+    _pet("pet_wolf", "Sói con", "common", "🐺",
+         "Sói con trung thành, cắn xé kẻ thù không thương tiếc.",
+         "Cắn chí mạng", "Đòn cắn của sói có tỉ lệ chí mạng cao, gây sát thương lớn.",
+         {"damage_pct": 4, "crit_pct": 3, "speed_pct": 2},
+         {"body": "#8d99ae", "accent": "#5a6a80", "kind": "wolf"}),
+    _pet("pet_slime", "Slime xanh", "common", "🟢",
+         "Slime mũm mĩm, đỡ đòn và tăng máu cho chủ.",
+         "Thân mềm", "Tăng máu tối đa; thỉnh thoảng nhả cầu nhớt làm chậm quái.",
+         {"max_hp": 45, "armor": 3},
+         {"body": "#6fbf5a", "accent": "#3f7a2e", "kind": "slime"}),
+    _pet("pet_fairy", "Tiên hoa", "rare", "🧚",
+         "Tiên nhỏ xinh bay quanh chủ, rắc bụi hồi phục.",
+         "Bụi tiên hồi phục", "Hồi máu cho chủ theo thời gian trong trận.",
+         {"max_hp": 35, "magic": 8, "speed_pct": 3},
+         {"body": "#ec7fb0", "accent": "#ffe3f0", "kind": "fairy"}),
+    _pet("pet_golem", "Golem đá", "rare", "🗿",
+         "Golem đá lầm lì, lá chắn sống của chủ nhân.",
+         "Đỡ đòn", "Tăng giáp lớn; đấm đất gây sát thương quanh nó.",
+         {"armor": 12, "max_hp": 70},
+         {"body": "#8d939c", "accent": "#5f666f", "kind": "golem"}),
+    _pet("pet_bat", "Dơi quỷ", "epic", "🦇",
+         "Dơi quỷ hút máu kẻ thù, truyền sinh lực cho chủ.",
+         "Hút máu", "Đòn đánh của dơi hút máu hồi cho chủ.",
+         {"damage_pct": 8, "crit_pct": 5, "lifesteal_pct": 2},
+         {"body": "#4a3a6b", "accent": "#a855f7", "kind": "bat"}),
+    _pet("pet_phoenix", "Phượng hoàng nhỏ", "epic", "🔥",
+         "Phượng hoàng con rực lửa, sẵn sàng tái sinh cùng chủ.",
+         "Tái sinh phụ", "Khi chủ ngã xuống, phượng hoàng hồi sinh chủ 1 lần mỗi ván (25% máu).",
+         {"damage_pct": 9, "max_hp": 55, "magic": 10, "revive": 1},
+         {"body": "#e8762d", "accent": "#ffd94d", "kind": "phoenix"}),
+    _pet("pet_unicorn", "Kỳ lân con", "legendary", "🦄",
+         "Kỳ lân con mang lại may mắn và tốc độ thần thánh.",
+         "Hào quang may mắn", "Tăng vàng nhặt được và tốc độ; sừng sáng đánh lan nhẹ.",
+         {"speed_pct": 8, "gold_pct": 15, "max_hp": 80, "magic": 12},
+         {"body": "#f5eefc", "accent": "#ec7fb0", "kind": "unicorn"}),
+    _pet("pet_dragon", "Rồng con hoàng kim", "legendary", "🐉",
+         "Rồng con dòng dõi hoàng kim, phun lửa thiêu rụi bầy quái.",
+         "Phun lửa diện rộng", "Phun lửa AoE vào cụm quái, thiêu đốt theo thời gian.",
+         {"damage_pct": 15, "max_hp": 100, "armor": 6, "crit_pct": 5},
+         {"body": "#b91c1c", "accent": "#fbbf24", "kind": "dragon"}),
+]
+PET_BY_ID = {p["id"]: p for p in PETS}
+PET_IDS = [p["id"] for p in PETS]
+# Tỉ lệ ấp trứng theo phẩm chất (server quay).
+PET_EGG_RARITY_WEIGHTS = {"common": 55, "rare": 28, "epic": 13, "legendary": 4}
+PET_EGG_PRICE_GEMS = 80
+
+
+def pet_evolution_stage(level: int) -> int:
+    """0 = thường, 1/2/3 = tiến hóa tại cấp 10/20/30."""
+    return sum(1 for milestone in PET_EVOLUTION_LEVELS if level >= milestone)
+
+
+def pet_stat_multiplier(level: int) -> float:
+    stage = pet_evolution_stage(level)
+    return (1 + 0.05 * (max(1, level) - 1)) * (1 + 0.22 * stage)
+
+
+def pet_xp_needed(level: int) -> int:
+    """XP cần để lên cấp tiếp theo (xp lưu là tiến độ trong cấp hiện tại)."""
+    return 80 + max(1, level) * 35
+
+
+def pet_effective_stats(pet_id: str, level: int) -> dict:
+    pet = PET_BY_ID.get(pet_id)
+    if not pet:
+        return {}
+    mult = pet_stat_multiplier(level)
+    out = {}
+    for key, value in pet["stats"].items():
+        if key == "revive":
+            out[key] = value
+        else:
+            out[key] = round(value * mult, 2)
+    return out
+
+
+def pet_payload_entry(save: dict, pet: dict) -> dict:
+    state = (save.get("pets") or {}).get(pet["id"])
+    entry = copy.deepcopy(pet)
+    entry["owned"] = state is not None
+    entry["selected"] = save.get("selected_pet") == pet["id"]
+    if state:
+        level = state["level"]
+        entry["level"] = level
+        entry["xp"] = state["xp"]
+        entry["xp_needed"] = pet_xp_needed(level) if level < PET_MAX_LEVEL else None
+        entry["shards"] = state["shards"]
+        entry["evolution_stage"] = pet_evolution_stage(level)
+        entry["effective_stats"] = pet_effective_stats(pet["id"], level)
+    else:
+        entry["level"] = 0
+        entry["xp"] = 0
+        entry["xp_needed"] = pet_xp_needed(1)
+        entry["shards"] = 0
+        entry["evolution_stage"] = 0
+        entry["effective_stats"] = pet_effective_stats(pet["id"], 1)
+    return entry
+
+
+def wing_enhancement_level(save: dict, wing_id: str) -> int:
+    return min(MAX_ENHANCEMENT,
+               _safe_int((save.get("wing_enhancements") or {}).get(wing_id, 0)))
+
+
+def wing_effective_stats(save: dict, item: dict) -> dict:
+    level = wing_enhancement_level(save, item["id"])
+    multiplier = 1 + ENHANCEMENT_STAT_BONUS * level
+    return {key: round(value * multiplier, 2)
+            for key, value in (item.get("stats") or {}).items()}
+
+
+def companion_stats(save: dict) -> dict:
+    """Tổng chỉ số cộng từ pet đang chọn + thú cưỡi + cánh (đã gồm đập +N)."""
+    totals = {"damage_pct": 0, "max_hp": 0, "crit_pct": 0, "speed_pct": 0,
+              "gold_pct": 0, "aoe_pct": 0, "armor": 0, "magic": 0,
+              "range": 0, "speed": 0, "damage": 0, "lifesteal_pct": 0,
+              "revive": 0}
+    pet_id = save.get("selected_pet")
+    pet_state = (save.get("pets") or {}).get(pet_id) if pet_id else None
+    if pet_id in PET_BY_ID and pet_state:
+        for key, value in pet_effective_stats(pet_id, pet_state["level"]).items():
+            if key in totals:
+                totals[key] = round(totals[key] + value, 2)
+    mount = CATALOG_BY_ID.get(save.get("selected_mount") or "")
+    if mount and mount["kind"] == "mount":
+        for key, value in (mount.get("stats") or {}).items():
+            if key in totals:
+                totals[key] = round(totals[key] + value, 2)
+    wing = CATALOG_BY_ID.get(save.get("selected_wing") or "")
+    if wing and wing["kind"] == "wing":
+        for key, value in wing_effective_stats(save, wing).items():
+            if key in totals:
+                totals[key] = round(totals[key] + value, 2)
+    return totals
+
+
+def companions_payload(profile: PlayerProfile, save: dict | None = None) -> dict:
+    if save is None:
+        save = ensure_save_data(profile)
+    mounts = []
+    for mount_id in MOUNT_IDS:
+        item = CATALOG_BY_ID[mount_id]
+        mounts.append({**copy.deepcopy(item),
+                       "owned": mount_id in save["owned_mounts"],
+                       "selected": save.get("selected_mount") == mount_id})
+    wings = []
+    for wing_id in WING_IDS:
+        item = CATALOG_BY_ID[wing_id]
+        level = wing_enhancement_level(save, wing_id)
+        entry = {**copy.deepcopy(item),
+                 "owned": wing_id in save["owned_wings"],
+                 "selected": save.get("selected_wing") == wing_id,
+                 "enhancement_level": level,
+                 "display_name": item["name"] + (f" +{level}" if level else ""),
+                 "base_stats": dict(item.get("stats") or {}),
+                 "stats": wing_effective_stats(save, item)}
+        if level < MAX_ENHANCEMENT:
+            nxt = dict(save)
+            nxt["wing_enhancements"] = {**save["wing_enhancements"], wing_id: level + 1}
+            entry["next_stats"] = wing_effective_stats(nxt, item)
+        wings.append(entry)
+    selected_pet = None
+    if save.get("selected_pet") in PET_BY_ID:
+        selected_pet = pet_payload_entry(save, PET_BY_ID[save["selected_pet"]])
+    return {
+        "pets": [pet_payload_entry(save, pet) for pet in PETS],
+        "selected_pet": selected_pet,
+        "pet_eggs": save["pet_eggs"],
+        "egg_price_gems": PET_EGG_PRICE_GEMS,
+        "egg_rarity_weights": dict(PET_EGG_RARITY_WEIGHTS),
+        "mounts": mounts,
+        "selected_mount": save.get("selected_mount"),
+        "wings": wings,
+        "selected_wing": save.get("selected_wing"),
+        "companion_stats": companion_stats(save),
+        "enhancement_stones": save["enhancement_stones"],
+        "max_enhancement": MAX_ENHANCEMENT,
+        "pet_max_level": PET_MAX_LEVEL,
+        "gems": save["gems"],
+        "bank_gold": profile.bank_gold,
+        "rarities": copy.deepcopy(RARITY_INFO),
+    }
+
+
+def hatch_pet_egg(save: dict, rng=None) -> dict:
+    """Ấp 1 trứng: server quay phẩm chất rồi quay pet trong phẩm chất đó.
+
+    Pet trùng chuyển thành mảnh + XP cho pet đó. Raise ValueError nếu hết trứng.
+    """
+    rng = rng or random
+    if _safe_int(save.get("pet_eggs", 0)) <= 0:
+        raise ValueError("Bạn không còn trứng pet nào. Mua trứng bằng kim cương hoặc săn boss để rơi trứng.")
+    save["pet_eggs"] -= 1
+    total = sum(PET_EGG_RARITY_WEIGHTS.values())
+    roll = rng.random() * total
+    rarity = "common"
+    for name, weight in PET_EGG_RARITY_WEIGHTS.items():
+        roll -= weight
+        if roll <= 0:
+            rarity = name
+            break
+    candidates = [p for p in PETS if p["rarity"] == rarity]
+    pet = candidates[rng.randrange(len(candidates))]
+    pets = save.setdefault("pets", {})
+    duplicate = pet["id"] in pets
+    shards_gained = 0
+    if duplicate:
+        shards_gained = {"common": 5, "rare": 10, "epic": 20, "legendary": 40}[rarity]
+        pets[pet["id"]]["shards"] = _safe_int(pets[pet["id"]].get("shards", 0)) + shards_gained
+        grant_pet_xp(save, 60 + shards_gained * 4)
+    else:
+        pets[pet["id"]] = {"level": 1, "xp": 0, "shards": 0}
+        if not save.get("selected_pet"):
+            save["selected_pet"] = pet["id"]
+    return {
+        "pet": pet_payload_entry(save, pet),
+        "duplicate": duplicate,
+        "shards_gained": shards_gained,
+        "eggs_remaining": save["pet_eggs"],
+    }
+
+
+def grant_pet_xp(save: dict, amount: int) -> dict | None:
+    """Cộng XP cho pet đang chọn; trả thông tin lên cấp/tiến hóa (nếu có pet)."""
+    pet_id = save.get("selected_pet")
+    state = (save.get("pets") or {}).get(pet_id) if pet_id else None
+    if not state or amount <= 0:
+        return None
+    level_before = state["level"]
+    stage_before = pet_evolution_stage(level_before)
+    if state["level"] < PET_MAX_LEVEL:
+        state["xp"] = _safe_int(state.get("xp", 0)) + int(amount)
+        while state["level"] < PET_MAX_LEVEL and state["xp"] >= pet_xp_needed(state["level"]):
+            state["xp"] -= pet_xp_needed(state["level"])
+            state["level"] += 1
+        if state["level"] >= PET_MAX_LEVEL:
+            state["xp"] = 0
+    return {
+        "pet_id": pet_id,
+        "pet_name": PET_BY_ID[pet_id]["name"],
+        "xp_gained": int(amount),
+        "level_before": level_before,
+        "level": state["level"],
+        "levels_gained": state["level"] - level_before,
+        "evolved": pet_evolution_stage(state["level"]) > stage_before,
+        "evolution_stage": pet_evolution_stage(state["level"]),
+    }
+
+
+def pet_xp_for_run(kills: int, wave: int, boss_kills: int, won: bool) -> int:
+    return max(0, kills // 2 + wave * 6 + boss_kills * 45 + (60 if won else 0))
+
+
+# =====================================================================
+# GÓI 2 — Đấu trường PvP (ELO) + buff bang hội
+# =====================================================================
+ARENA_DAILY_LIMIT = 10
+ARENA_BASE_RATING = 1000
+
+
+def elo_expected(rating_a: int, rating_b: int) -> float:
+    return 1.0 / (1.0 + 10 ** ((rating_b - rating_a) / 400.0))
+
+
+def elo_change(rating: int, opponent_rating: int, won: bool, k: int = 32) -> int:
+    expected = elo_expected(rating, opponent_rating)
+    return round(k * ((1.0 if won else 0.0) - expected))
+
+
+def arena_rewards(won: bool, opponent_level: int, opponent_rating: int) -> dict:
+    if won:
+        return {
+            "gold": 150 + opponent_level * 12 + max(0, opponent_rating - 1000) // 10,
+            "gems": 6 + opponent_level // 6,
+            "stones": 2 + opponent_level // 10,
+        }
+    return {"gold": 40 + opponent_level * 3, "gems": 0, "stones": 0}
+
+
+def refresh_arena_day(save: dict) -> dict:
+    arena = save["arena"]
+    today = today_vn_str()
+    if arena.get("date") != today:
+        arena["date"] = today
+        arena["matches_today"] = 0
+    return arena
+
+
+def guild_buff_for_level(level: int) -> dict:
+    """Buff bang theo cấp bang: mỗi cấp +1% dame/máu, +0.5% tốc (tối đa cấp 10)."""
+    level = max(1, min(10, int(level or 1)))
+    return {
+        "damage_pct": float(level),
+        "hp_pct": float(level),
+        "speed_pct": round(level * 0.5, 1),
+    }
+
+
+def guild_level_for_points(points: int) -> int:
+    thresholds = [0, 500, 1500, 3500, 7000, 12000, 20000, 32000, 50000, 80000]
+    level = 1
+    for idx, threshold in enumerate(thresholds, start=1):
+        if points >= threshold:
+            level = idx
+    return level
+
+
+# =====================================================================
+# GÓI 3 — Boss thế giới (lịch giờ VN) + sự kiện + điểm danh + tháp
+# =====================================================================
+VN_TZ = timezone(timedelta(hours=7))
+WORLD_BOSS_HOURS = (9, 13, 19, 21)  # giờ Việt Nam
+WORLD_BOSS_DURATION_MINUTES = 30
+WORLD_BOSS_NAMES = {
+    9: "Cự Nhân Bình Minh", 13: "Rồng Cát Giữa Trưa",
+    19: "Chúa Tể Hoàng Hôn", 21: "Ma Vương Nửa Đêm",
+}
+WORLD_BOSS_BASE_HP = 2_000_000
+GUILD_BOSS_BASE_HP = 800_000
+
+
+def today_vn_str(now: datetime | None = None) -> str:
+    now = now or datetime.now(timezone.utc)
+    return now.astimezone(VN_TZ).date().isoformat()
+
+
+def world_boss_schedule(now: datetime | None = None) -> dict:
+    """Lịch boss thế giới: hàm thuần, test được.
+
+    Trả đợt đang diễn ra (nếu trong khung giờ) và đợt kế tiếp, theo giờ VN.
+    """
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now_vn = now.astimezone(VN_TZ)
+    slots = []
+    for day_offset in (-1, 0, 1, 2):
+        day = (now_vn + timedelta(days=day_offset)).date()
+        for hour in WORLD_BOSS_HOURS:
+            start_vn = datetime(day.year, day.month, day.day, hour, tzinfo=VN_TZ)
+            slots.append({
+                "slot_key": f"{day.isoformat()}T{hour:02d}",
+                "boss_name": WORLD_BOSS_NAMES[hour],
+                "starts_at": start_vn.astimezone(timezone.utc),
+                "ends_at": (start_vn + timedelta(minutes=WORLD_BOSS_DURATION_MINUTES)).astimezone(timezone.utc),
+                "hour_vn": hour,
+            })
+    slots.sort(key=lambda s: s["starts_at"])
+    active = None
+    next_slot = None
+    previous = None
+    for slot in slots:
+        if slot["starts_at"] <= now < slot["ends_at"]:
+            active = slot
+        elif slot["starts_at"] > now and next_slot is None:
+            next_slot = slot
+        elif slot["ends_at"] <= now:
+            previous = slot
+    return {"active": active, "next": next_slot, "previous": previous,
+            "hours_vn": list(WORLD_BOSS_HOURS),
+            "duration_minutes": WORLD_BOSS_DURATION_MINUTES}
+
+
+def world_boss_hp_for_slot(slot_key: str) -> int:
+    hour = int(slot_key[-2:]) if slot_key[-2:].isdigit() else 19
+    scale = {9: 0.8, 13: 1.0, 19: 1.3, 21: 1.6}.get(hour, 1.2)
+    return round(WORLD_BOSS_BASE_HP * scale)
+
+
+def guild_boss_hp(guild_level: int, member_count: int) -> int:
+    return round(GUILD_BOSS_BASE_HP * (1 + 0.25 * (max(1, guild_level) - 1))
+                 * (1 + 0.15 * max(0, member_count - 1)))
+
+
+GUILD_BOSS_NAMES = ["Quỷ Vương Hang Sâu", "Cự Xà Đầm Lầy", "Người Đá Cổ Đại",
+                    "Nữ Hoàng Bóng Tối", "Rồng Lửa Hầm Ngục"]
+
+
+def guild_boss_name_for_date(date_str: str) -> str:
+    seed = int(hashlib.sha256(date_str.encode()).hexdigest()[:8], 16)
+    return GUILD_BOSS_NAMES[seed % len(GUILD_BOSS_NAMES)]
+
+
+def damage_cap(duration_seconds: int, final_damage: float) -> int:
+    """Trần sát thương hợp lý cho 1 lượt đánh boss/PvP (chống nộp số ảo)."""
+    duration = max(1, min(int(duration_seconds or 0), 1800))
+    dps_cap = max(600.0, float(final_damage or 0) * 9.0)
+    return int(duration * dps_cap) + 5000
+
+
+def world_boss_reward(rank: int, damage: int, defeated: bool) -> dict:
+    """Thưởng boss thế giới theo hạng sát thương."""
+    if damage <= 0:
+        return {"gold": 0, "gems": 0, "stones": 0, "eggs": 0, "wing": None}
+    if not defeated:
+        return {"gold": min(800, 100 + damage // 5000), "gems": 2,
+                "stones": 2, "eggs": 0, "wing": None}
+    table = [
+        (1, {"gold": 8000, "gems": 150, "stones": 60, "eggs": 3, "wing": "wing_dragon"}),
+        (3, {"gold": 5000, "gems": 100, "stones": 40, "eggs": 2, "wing": "wing_void"}),
+        (10, {"gold": 3000, "gems": 60, "stones": 25, "eggs": 1, "wing": "wing_frost"}),
+        (50, {"gold": 1500, "gems": 30, "stones": 12, "eggs": 1, "wing": None}),
+    ]
+    for max_rank, reward in table:
+        if rank <= max_rank:
+            return dict(reward)
+    return {"gold": 700, "gems": 12, "stones": 6, "eggs": 0, "wing": None}
+
+
+def guild_boss_reward(damage: int, total_damage: int, defeated: bool) -> dict:
+    if damage <= 0 or total_damage <= 0:
+        return {"gold": 0, "gems": 0, "stones": 0, "eggs": 0}
+    share = damage / total_damage
+    if not defeated:
+        return {"gold": round(200 + 800 * share), "gems": 2, "stones": 2, "eggs": 0}
+    return {
+        "gold": round(800 + 6000 * share),
+        "gems": round(10 + 80 * share),
+        "stones": round(5 + 45 * share),
+        "eggs": 1 if share >= 0.15 else 0,
+    }
+
+
+# Sự kiện tuần: luôn có 1 sự kiện săn boss nhân thưởng đá/kim cương.
+def weekly_event(now: datetime | None = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    now_vn = now.astimezone(VN_TZ)
+    monday = now_vn.date() - timedelta(days=now_vn.weekday())
+    sunday = monday + timedelta(days=6)
+    return {
+        "id": "boss_hunt_week",
+        "name": "Tuần lễ Săn Boss",
+        "description": "Săn Boss nhận x2 đá cường hóa và x2 kim cương từ đồ rơi, trứng pet rơi nhiều hơn.",
+        "starts_on": monday.isoformat(),
+        "ends_on": sunday.isoformat(),
+        "hunt_stones_multiplier": 2,
+        "hunt_gems_multiplier": 2,
+        "active": True,
+    }
+
+
+# Điểm danh 7 ngày: quà tăng dần, ngày 7 có trứng pet.
+CHECKIN_REWARDS = [
+    {"day": 1, "gold": 200, "gems": 0, "stones": 0, "eggs": 0},
+    {"day": 2, "gold": 300, "gems": 10, "stones": 0, "eggs": 0},
+    {"day": 3, "gold": 400, "gems": 0, "stones": 8, "eggs": 0},
+    {"day": 4, "gold": 600, "gems": 20, "stones": 0, "eggs": 0},
+    {"day": 5, "gold": 800, "gems": 0, "stones": 15, "eggs": 0},
+    {"day": 6, "gold": 1000, "gems": 40, "stones": 0, "eggs": 0},
+    {"day": 7, "gold": 2000, "gems": 80, "stones": 30, "eggs": 1},
+]
+
+
+def checkin_payload(save: dict) -> dict:
+    checkin = save["checkin"]
+    today = today_vn_str()
+    claimed_today = checkin.get("last_date") == today
+    next_day = checkin.get("day", 0) % 7 + 1
+    return {
+        "day": checkin.get("day", 0),
+        "next_day": next_day,
+        "can_claim": not claimed_today,
+        "claimed_today": claimed_today,
+        "rewards": copy.deepcopy(CHECKIN_REWARDS),
+    }
+
+
+def claim_checkin(save: dict) -> dict:
+    checkin = save["checkin"]
+    today = today_vn_str()
+    if checkin.get("last_date") == today:
+        raise ValueError("Bạn đã điểm danh hôm nay rồi")
+    day = checkin.get("day", 0) % 7 + 1
+    checkin["day"] = day
+    checkin["last_date"] = today
+    return dict(CHECKIN_REWARDS[day - 1])
+
+
+def tower_rewards(floor: int, kills: int) -> dict:
+    floor = max(0, int(floor or 0))
+    return {
+        "gold": floor * 90 + floor * floor * 6 + kills * 2,
+        "xp": floor * 55 + kills * 3,
+        "gems": floor // 3,
+        "stones": floor // 2,
+        "eggs": 1 if floor >= 15 else 0,
+    }
+
+
 # --------------------------------------------------------------------- seed
 DEMO_PLAYERS = [
     # username, display_name, color, best_score, best_wave, total_kills, runs[(score,wave,kills,dur,gold,towers,boss,won)]
@@ -1285,6 +1969,22 @@ def full_save_data(class_id: str = "fighter") -> dict:
         for game_map in MAPS
     }
     data["achievements"] = [ach_id for ach_id, _ in ACHIEVEMENT_DEFS]
+    # Gói 1: toàn bộ pet cấp 30 tiến hóa max, thú cưỡi, cánh +15, trứng.
+    data["pets"] = {pet_id: {"level": PET_MAX_LEVEL, "xp": 0, "shards": 99}
+                    for pet_id in PET_IDS}
+    data["selected_pet"] = "pet_dragon"
+    data["pet_eggs"] = 99
+    data["owned_mounts"] = list(MOUNT_IDS)
+    data["selected_mount"] = "mount_dragon"
+    data["owned_wings"] = list(WING_IDS)
+    data["selected_wing"] = "wing_dragon"
+    data["wing_enhancements"] = {wing_id: MAX_ENHANCEMENT for wing_id in WING_IDS}
+    data["enhancements"] = {**data["enhancements"]}
+    # Gói 2/3: điểm đấu trường cao, kỷ lục tháp, điểm danh đủ 7 ngày.
+    data["arena"] = {"rating": 2500, "wins": 200, "losses": 10,
+                     "date": None, "matches_today": 0}
+    data["tower"] = {"best_floor": 50, "total_runs": 50, "processed_keys": []}
+    data["checkin"] = {"last_date": None, "day": 7}
     return data
 
 
@@ -1349,7 +2049,14 @@ def seed_defaults(db: Session) -> None:
             active=True,
         ))
 
-    for username, display_name, color, runs in DEMO_PLAYERS:
+    demo_loadouts = [
+        # class, pet, pet_level, mount, wing, arena_rating, tower_best
+        ("fighter", "pet_dragon", 24, "mount_dragon", "wing_dragon", 1680, 32),
+        ("mage", "pet_phoenix", 20, "mount_unicorn", "wing_void", 1520, 27),
+        ("archer", "pet_bat", 16, "mount_snow_wolf", "wing_frost", 1380, 21),
+        ("archer", "pet_fairy", 12, "mount_horse", "wing_feather", 1210, 15),
+    ]
+    for demo_idx, (username, display_name, color, runs) in enumerate(DEMO_PLAYERS):
         email = f"{username}@demo.kingdom.local"
         existing = db.scalar(select(User).where(User.email == email))
         if existing is not None:
@@ -1380,6 +2087,23 @@ def seed_defaults(db: Session) -> None:
         profile.xp = sum(r[2] * 2 + r[1] * 20 + r[0] // 50 for r in runs)
         profile.level = clamp_level(level_for_xp(profile.xp))
         profile.bank_gold = sum(r[4] // 2 for r in runs)
+        # Demo có lớp/pet/cưỡi/cánh/điểm đấu trường để luôn có đối thủ PvP.
+        cls_id, pet_id, pet_level, mount_id, wing_id, rating, tower_best = \
+            demo_loadouts[demo_idx % len(demo_loadouts)]
+        demo_save = default_save_data()
+        demo_save["character_class"] = cls_id
+        demo_save["skill_loadout"] = default_skill_loadout(cls_id, profile.level)
+        demo_save["pets"] = {pet_id: {"level": pet_level, "xp": 0, "shards": 0}}
+        demo_save["selected_pet"] = pet_id
+        demo_save["owned_mounts"] = [mount_id]
+        demo_save["selected_mount"] = mount_id
+        demo_save["owned_wings"] = [wing_id]
+        demo_save["selected_wing"] = wing_id
+        demo_save["arena"] = {"rating": rating, "wins": 40, "losses": 18,
+                              "date": None, "matches_today": 0}
+        demo_save["tower"] = {"best_floor": tower_best, "total_runs": 12,
+                              "processed_keys": []}
+        profile.save_data = demo_save
         db.add(user)
         db.add(profile)
         db.flush()

@@ -331,3 +331,15 @@ td select.mini-input{width:auto}
 .stone-text{color:#7dd3fc;font-weight:800}
 .enhance-result{font-weight:800;margin-top:.5rem}
 .enhance-result.success{color:#a5e392}.enhance-result.fail{color:#ff9d99}
+
+/* Gói 1/2/3: bang hội, sự kiện, đấu trường */
+.event-banner{background:linear-gradient(120deg,rgba(232,185,62,.28),rgba(168,85,247,.18));border-color:var(--gold-dark)}
+.guild-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.7rem;align-items:end;margin:.8rem 0}
+.chat-box{max-height:300px;overflow-y:auto;background:#171008;border:1px solid var(--border-soft);border-radius:11px;padding:.7rem .9rem}
+.chat-msg{padding:.35rem 0;border-bottom:1px solid rgba(255,255,255,.05);line-height:1.45}
+.chat-msg:last-child{border-bottom:0}
+.data-table{width:100%;border-collapse:collapse;font-size:.92rem}
+.data-table th,.data-table td{padding:.45rem .6rem;text-align:left;border-bottom:1px solid var(--border-soft)}
+.data-table th{color:var(--gold);font-size:.78rem;text-transform:uppercase;letter-spacing:.05em}
+.data-table tr.me-row td{background:rgba(232,185,62,.13);font-weight:700}
+input[type="number"],input[type="text"],select{background:#171008;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:.5rem .65rem;font:inherit}

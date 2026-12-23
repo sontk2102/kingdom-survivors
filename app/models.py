@@ -1,5 +1,5 @@
 """SQLAlchemy models: users, player_profiles, game_runs, announcements,
-game_config, audit_logs.
+game_config, audit_logs + bang hội/boss bang/boss thế giới/trận đấu trường.
 
 Cột JSON dùng JSONB trên PostgreSQL và tự hạ xuống JSON khi chạy SQLite
 (test/local) nhờ ``with_variant``.
@@ -134,3 +134,138 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, index=True
     )
+
+
+# ------------------------------------------------------------- bang hội
+class Guild(Base):
+    __tablename__ = "guilds"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(60), unique=True, index=True)
+    tag: Mapped[str] = mapped_column(String(8), unique=True, index=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    leader_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # is_open=True: vào thẳng; False: phải xin vào và chờ duyệt.
+    is_open: Mapped[bool] = mapped_column(Boolean, default=True)
+    level: Mapped[int] = mapped_column(Integer, default=1)
+    points: Mapped[int] = mapped_column(Integer, default=0)  # điểm cống hiến tích lũy
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GuildMember(Base):
+    __tablename__ = "guild_members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(
+        ForeignKey("guilds.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    role: Mapped[str] = mapped_column(String(20), default="member")  # leader|deputy|member
+    contribution: Mapped[int] = mapped_column(Integer, default=0)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GuildJoinRequest(Base):
+    __tablename__ = "guild_join_requests"
+    __table_args__ = (
+        UniqueConstraint("guild_id", "user_id", name="uq_guild_request_user"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(
+        ForeignKey("guilds.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GuildChatMessage(Base):
+    __tablename__ = "guild_chat"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(
+        ForeignKey("guilds.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    username: Mapped[str] = mapped_column(String(50))
+    display_name: Mapped[str] = mapped_column(String(80))
+    message: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True)
+
+
+class GuildBossState(Base):
+    """Boss bang theo ngày: máu dùng chung, đóng góp từng thành viên trong JSONB."""
+    __tablename__ = "guild_boss_states"
+    __table_args__ = (
+        UniqueConstraint("guild_id", "boss_date", name="uq_guild_boss_day"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    guild_id: Mapped[int] = mapped_column(
+        ForeignKey("guilds.id", ondelete="CASCADE"), index=True)
+    boss_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD (giờ VN)
+    boss_name: Mapped[str] = mapped_column(String(80))
+    max_hp: Mapped[int] = mapped_column(Integer)
+    damage_total: Mapped[int] = mapped_column(Integer, default=0)
+    defeated: Mapped[bool] = mapped_column(Boolean, default=False)
+    # contributions: {user_id(str): {"damage": int, "attempts": int, "claimed": bool}}
+    contributions: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# --------------------------------------------------------- boss thế giới
+class WorldBossEvent(Base):
+    __tablename__ = "world_boss_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # slot_key: "2026-12-23T19" theo lịch giờ VN hoặc "manual-<timestamp>".
+    slot_key: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    boss_name: Mapped[str] = mapped_column(String(80))
+    max_hp: Mapped[int] = mapped_column(Integer)
+    damage_total: Mapped[int] = mapped_column(Integer, default=0)
+    defeated: Mapped[bool] = mapped_column(Boolean, default=False)
+    manual: Mapped[bool] = mapped_column(Boolean, default=False)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WorldBossDamage(Base):
+    __tablename__ = "world_boss_damage"
+    __table_args__ = (
+        UniqueConstraint("event_id", "user_id", name="uq_world_boss_user"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(
+        ForeignKey("world_boss_events.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    username: Mapped[str] = mapped_column(String(50))
+    display_name: Mapped[str] = mapped_column(String(80))
+    damage: Mapped[int] = mapped_column(Integer, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    claimed: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+# ------------------------------------------------------------- đấu trường
+class ArenaMatch(Base):
+    """Kết quả trận PvP đã nộp (idempotency + lịch sử)."""
+    __tablename__ = "arena_matches"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_arena_user_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    opponent_id: Mapped[int] = mapped_column(Integer)
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    won: Mapped[bool] = mapped_column(Boolean, default=False)
+    rating_before: Mapped[int] = mapped_column(Integer, default=1000)
+    rating_after: Mapped[int] = mapped_column(Integer, default=1000)
+    result: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True)

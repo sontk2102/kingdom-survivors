@@ -167,7 +167,7 @@ const selection = (() => {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('ks_selection') || '{}'); } catch (e) { saved = {}; }
   return {
-    mode: saved.mode === 'hunt' ? 'hunt' : 'defense',
+    mode: ['hunt', 'tower'].includes(saved.mode) ? saved.mode : 'defense',
     mapId: saved.mapId || 'royal_meadow',
     difficulty: saved.difficulty || 'normal',
     guestClass: ['fighter', 'archer', 'mage'].includes(saved.guestClass) ? saved.guestClass
@@ -244,14 +244,20 @@ function renderSelection() {
     ? (selection.mode === 'hunt'
         ? 'Săn Boss tại ' + map.name + ' (' + diff.name + '): qua 3 khu vực — ' + (map.zones || []).join(' → ') +
           '. Hạ boss từng khu để nhặt đồ rơi và mở cổng; boss cuối là ' + map.boss_name + '.'
-        : 'Thủ thành tại ' + map.name + ' (' + diff.name + ', thưởng x' + diff.reward_multiplier +
-          '): bảo vệ lâu đài qua 10 wave, boss ' + map.boss_name + ' xuất hiện định kỳ.')
+        : selection.mode === 'tower'
+          ? 'Tháp vô tận tại ' + map.name + ': leo tầng càng cao quái càng mạnh, mỗi 5 tầng có boss. ' +
+            'Chết hoặc bấm Rút lui để nộp kết quả nhận thưởng theo tầng.'
+          : 'Thủ thành tại ' + map.name + ' (' + diff.name + ', thưởng x' + diff.reward_multiplier +
+            '): bảo vệ lâu đài qua 10 wave, boss ' + map.boss_name + ' xuất hiện định kỳ.')
     : 'Khách chọn được cả 3 lớp nhân vật và chơi thử mọi bản đồ, nhưng điểm/đồ rơi không được lưu và chưa có kỹ năng lớp. Đăng nhập để lên cấp (tối đa 60), cộng điểm chỉ số, mở kỹ năng mỗi 5 cấp và trang bị/đập đồ thật.';
   $('startTitle').textContent = selection.mode === 'hunt'
-    ? 'Săn boss tại ' + map.name + '?' : 'Sẵn sàng bảo vệ vương quốc?';
+    ? 'Săn boss tại ' + map.name + '?'
+    : selection.mode === 'tower' ? 'Leo Tháp vô tận?' : 'Sẵn sàng bảo vệ vương quốc?';
   $('startDesc').textContent = selection.mode === 'hunt'
     ? 'Tiến qua 3 khu vực của ' + map.name + ': diệt quái để gọi boss khu vực, hạ boss nhặt đồ rơi, qua cổng tới khu tiếp theo và tiêu diệt ' + map.boss_name + ' ở khu cuối.'
-    : 'Điều khiển hiệp sĩ quanh lâu đài tại ' + map.name + ', vũ khí tự tấn công quái gần nhất. Nhặt XP lên cấp chọn kỹ năng, dùng vàng xây tháp, sống sót tới wave 10.';
+    : selection.mode === 'tower'
+      ? 'Leo từng tầng tháp tại ' + map.name + ': quái mạnh dần theo tầng, boss ở tầng 5/10/15… Nhặt XP lên cấp chọn kỹ năng, pet đi theo hỗ trợ. Rút lui bất cứ lúc nào để nhận thưởng.'
+      : 'Điều khiển hiệp sĩ quanh lâu đài tại ' + map.name + ', vũ khí tự tấn công quái gần nhất. Nhặt XP lên cấp chọn kỹ năng, dùng vàng xây tháp, sống sót tới wave 10.';
   if (typeof G !== 'undefined' && G.state === 'menu' && typeof resetRun === 'function') resetRun();
 }
 
@@ -429,8 +435,14 @@ function switchView(view) {
   currentView = view;
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + view));
+  if (view !== 'guild') stopGuildChatPolling();
+  if (view !== 'events') stopEventsPolling();
   if (view === 'profile') loadProfileView();
   else if (view === 'character') loadCharacterView();
+  else if (view === 'companions') loadCompanionsView();
+  else if (view === 'arena') loadArenaView();
+  else if (view === 'guild') loadGuildView();
+  else if (view === 'events') loadEventsView();
   else if (view === 'leaderboard') loadLeaderboard();
   else if (view === 'shop') loadShopView();
   else if (view === 'wallet') loadWalletView();
@@ -827,8 +839,9 @@ function statsLabel(stats) {
   if (!stats) return '';
   const names = { damage_pct: 'sát thương', max_hp: 'máu tối đa', crit_pct: 'chí mạng',
     speed_pct: 'tốc chạy', gold_pct: 'vàng nhặt', aoe_pct: 'nổ lan',
-    armor: 'giáp', magic: 'phép thuật', range: 'tầm đánh', damage: 'sát thương', speed: 'tốc độ' };
-  const flat = ['max_hp', 'armor', 'magic', 'range', 'damage', 'speed'];
+    armor: 'giáp', magic: 'phép thuật', range: 'tầm đánh', damage: 'sát thương', speed: 'tốc độ',
+    lifesteal_pct: 'hút máu', revive: 'hồi sinh/ván' };
+  const flat = ['max_hp', 'armor', 'magic', 'range', 'damage', 'speed', 'revive'];
   return Object.entries(stats).map(([k, v]) =>
     '+' + (Math.round(v * 10) / 10) + (flat.includes(k) ? ' ' : '% ') + (names[k] || k)).join(' · ');
 }
@@ -1527,6 +1540,684 @@ async function loadAdminAudit() {
 }
 
 /* ================================================================
+   GÓI 1/2/3 — Panel Pet/Cưỡi/Cánh, Đấu trường, Bang hội, Sự kiện
+   ================================================================ */
+let companionsData = null;
+let arenaData = null;
+let guildData = null;
+let eventsData = null;
+let guildChatTimer = null;
+let eventsTimer = null;
+
+function rarityBadgeHtml(rarity) {
+  return rarity ? '<span class="badge rarity-' + esc(rarity) + '">' +
+    esc(RARITY_LABELS[rarity] || rarity) + '</span>' : '';
+}
+function priceText(item) {
+  const price = (item.prices || [0])[0];
+  return item.currency === 'gems' ? '◆ ' + fmtNum(price) + ' kim cương'
+    : fmtNum(price) + ' vàng';
+}
+async function buyCatalogItem(itemId, after) {
+  try {
+    const data = await api('/api/shop/purchase', { method: 'POST', body: { item_id: itemId } });
+    if (data.profile && currentUser) { currentUser.profile = data.profile; renderAuthArea(); }
+    toast('Thành công!', 'success');
+    if (after) after(data);
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+/* ---------------- Pet / Thú cưỡi / Cánh ---------------- */
+async function loadCompanionsView() {
+  const box = $('companionsContent');
+  if (!currentUser) { box.innerHTML = loginPromptHtml('Đăng nhập để ấp trứng pet, mua thú cưỡi và cánh.'); return; }
+  box.innerHTML = '<p class="muted">Đang tải bạn đồng hành…</p>';
+  try {
+    const data = await api('/api/companions');
+    companionsData = data.companions;
+    if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+    renderCompanions();
+  } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+}
+function renderCompanions() {
+  const c = companionsData;
+  if (!c) return;
+  const petCard = (pet) => {
+    const stageNames = ['Thường', 'Tiến hóa I', 'Tiến hóa II', 'Tiến hóa III (MAX)'];
+    return '<div class="shop-card rarity-border-' + esc(pet.rarity) + '">' +
+      '<div class="btn-row">' + rarityBadgeHtml(pet.rarity) +
+      (pet.selected ? '<span class="badge gold">Đang ra trận</span>' : '') +
+      (pet.owned ? '<span class="badge ok">Cấp ' + pet.level + '/' + c.pet_max_level + '</span>' : '') + '</div>' +
+      '<h4 class="rarity-' + esc(pet.rarity) + '">' + esc(pet.icon) + ' ' + esc(pet.name) + '</h4>' +
+      '<p>' + esc(pet.description) + '<br><strong>' + esc(pet.skill_name) + ':</strong> ' +
+      esc(pet.skill_description) + '</p>' +
+      '<div class="item-stats">' + esc(statsLabel(pet.effective_stats)) + '</div>' +
+      (pet.owned
+        ? '<div class="muted small">' + stageNames[pet.evolution_stage] +
+          (pet.xp_needed ? ' · XP ' + fmtNum(pet.xp) + '/' + fmtNum(pet.xp_needed) : ' · Cấp tối đa') +
+          (pet.shards ? ' · Mảnh x' + pet.shards : '') + '</div>' +
+          (pet.selected
+            ? '<button class="btn" data-pet-select="">Cho pet nghỉ</button>'
+            : '<button class="btn btn-primary" data-pet-select="' + esc(pet.id) + '">Chọn ra trận</button>')
+        : '<span class="muted small">Chưa sở hữu — ấp trứng để nhận ngẫu nhiên.</span>') +
+      '</div>';
+  };
+  const mountCard = (item) =>
+    '<div class="shop-card rarity-border-' + esc(item.rarity || 'common') + '">' +
+    '<div class="btn-row">' + rarityBadgeHtml(item.rarity) +
+    (item.selected ? '<span class="badge gold">Đang cưỡi</span>' : '') + '</div>' +
+    '<h4 class="rarity-' + esc(item.rarity || 'common') + '">' + esc(item.name) + '</h4>' +
+    '<p>' + esc(item.description) + '</p>' +
+    '<div class="item-stats">' + esc(statsLabel(item.stats)) + '</div>' +
+    (item.selected
+      ? '<button class="btn" data-mount-select="">Xuống ngựa (đi bộ)</button>'
+      : item.owned
+        ? '<button class="btn btn-primary" data-mount-select="' + esc(item.id) + '">Cưỡi con này</button>'
+        : '<button class="btn btn-primary" data-buy-companion="' + esc(item.id) + '">Mua · ' + priceText(item) + '</button>') +
+    '</div>';
+  const wingCard = (item) =>
+    '<div class="shop-card rarity-border-' + esc(item.rarity || 'common') + '">' +
+    '<div class="btn-row">' + rarityBadgeHtml(item.rarity) +
+    (item.enhancement_level ? '<span class="badge gold">+' + item.enhancement_level + '</span>' : '') +
+    (item.selected ? '<span class="badge gold">Đang đeo</span>' : '') + '</div>' +
+    '<h4 class="rarity-' + esc(item.rarity || 'common') + '">' + esc(item.display_name) + '</h4>' +
+    '<p>' + esc(item.description) + '</p>' +
+    '<div class="item-stats">' + esc(statsLabel(item.stats)) +
+    (item.next_stats ? '<br>Nếu lên +' + (item.enhancement_level + 1) + ': ' + esc(statsLabel(item.next_stats)) : '') + '</div>' +
+    (item.owned
+      ? (item.selected
+          ? '<button class="btn" data-wing-select="">Tháo cánh</button>'
+          : '<button class="btn btn-primary" data-wing-select="' + esc(item.id) + '">Đeo cánh này</button>') +
+        (item.enhancement_level < c.max_enhancement
+          ? '<div class="btn-row" style="margin-top:.4rem"><label class="muted small">Đập bằng ' +
+            '<select data-wing-stones="' + esc(item.id) + '">' +
+            [1, 3, 5, 10].map((n) => '<option value="' + n + '"' + (n === 5 ? ' selected' : '') + '>' + n + ' đá</option>').join('') +
+            '</select></label><button class="btn" data-wing-enhance="' + esc(item.id) + '">Đập cánh +N</button></div>'
+          : '<span class="badge gold">Đã +' + c.max_enhancement + ' tối đa</span>')
+      : '<button class="btn btn-primary" data-buy-companion="' + esc(item.id) + '">Mua · ' + priceText(item) + '</button>') +
+    '</div>';
+
+  $('companionsContent').innerHTML =
+    '<div class="panel"><div class="panel-head"><h2>Pet · Thú cưỡi · Cánh</h2>' +
+    '<span>Vàng: <span class="gold-text">' + fmtNum(c.bank_gold) + '</span> · Kim cương: ' +
+    '<span class="gem-text">◆ ' + fmtNum(c.gems) + '</span> · Đá: <span class="stone-text">⛏ ' +
+    fmtNum(c.enhancement_stones) + '</span></span></div>' +
+    '<p class="muted small">Pet đi theo đánh phụ và tự nhặt đồ gần nó trong cả thủ thành lẫn săn boss; ' +
+    'pet nhận XP khi bạn chơi, tiến hóa ở cấp 10/20/30. Thú cưỡi tự xuất hiện khi di chuyển. ' +
+    'Cánh vỗ sau lưng, đập +N bằng đá như trang bị. Chỉ số cộng thật vào nhân vật.</p>' +
+    '<div class="panel" style="margin:.6rem 0"><h3>🥚 Trứng pet: ' + fmtNum(c.pet_eggs) + ' quả</h3>' +
+    '<p class="muted small">Tỉ lệ ấp: <span class="rarity-common">Xanh lá ' + c.egg_rarity_weights.common + '%</span> · ' +
+    '<span class="rarity-rare">Xanh lam ' + c.egg_rarity_weights.rare + '%</span> · ' +
+    '<span class="rarity-epic">Tím ' + c.egg_rarity_weights.epic + '%</span> · ' +
+    '<span class="rarity-legendary">Vàng ' + c.egg_rarity_weights.legendary + '%</span>. ' +
+    'Pet trùng chuyển thành mảnh + XP. Boss săn boss cũng rơi trứng.</p>' +
+    '<div class="btn-row">' +
+    '<button class="btn btn-primary" data-hatch="1"' + (c.pet_eggs < 1 ? ' disabled' : '') + '>Ấp 1 trứng</button>' +
+    '<button class="btn" data-hatch="5"' + (c.pet_eggs < 5 ? ' disabled' : '') + '>Ấp 5 trứng</button>' +
+    '<button class="btn" data-buy-companion="pet_egg">Mua trứng · ◆ ' + c.egg_price_gems + ' kim cương</button>' +
+    '</div><div id="hatchResult"></div></div>' +
+    '<h3 style="margin:1rem 0 .6rem">Pet đồng hành</h3><div class="cards-grid">' +
+    c.pets.map(petCard).join('') + '</div>' +
+    '<h3 style="margin:1rem 0 .6rem">Thú cưỡi</h3><div class="cards-grid">' +
+    c.mounts.map(mountCard).join('') + '</div>' +
+    '<h3 style="margin:1rem 0 .6rem">Cánh (đập +15 bằng đá)</h3><div class="cards-grid">' +
+    c.wings.map(wingCard).join('') + '</div></div>';
+
+  const root = $('companionsContent');
+  root.querySelectorAll('[data-hatch]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const data = await api('/api/companions/egg/hatch',
+          { method: 'POST', body: { count: Number(b.dataset.hatch) } });
+        companionsData = data.companions;
+        if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+        renderCompanions();
+        const names = (data.hatched || []).map((h) =>
+          h.pet.icon + ' ' + h.pet.name + ' (' + h.pet.rarity_label + ')' +
+          (h.duplicate ? ' — trùng, +' + h.shards_gained + ' mảnh' : ' — MỚI!')).join(' · ');
+        const resultBox = $('hatchResult');
+        if (resultBox) resultBox.innerHTML = '<p class="rewards-line">🥚 Ấp trứng nhận: ' + esc(names) + '</p>';
+        toast('Ấp trứng thành công!', 'success');
+      } catch (e) { toast(e.message, 'error'); b.disabled = false; }
+    };
+  });
+  const selectHandler = (selector, path, key) => {
+    root.querySelectorAll(selector).forEach((b) => {
+      b.onclick = async () => {
+        try {
+          const data = await api(path, { method: 'POST',
+            body: { item_id: b.dataset[key] || null } });
+          companionsData = data.companions;
+          if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+          renderCompanions();
+          if (G.state === 'menu') resetRun();
+        } catch (e) { toast(e.message, 'error'); }
+      };
+    });
+  };
+  selectHandler('[data-pet-select]', '/api/companions/pet/select', 'petSelect');
+  selectHandler('[data-mount-select]', '/api/companions/mount/select', 'mountSelect');
+  selectHandler('[data-wing-select]', '/api/companions/wing/select', 'wingSelect');
+  root.querySelectorAll('[data-buy-companion]').forEach((b) => {
+    b.onclick = () => buyCatalogItem(b.dataset.buyCompanion, () => loadCompanionsView());
+  });
+  root.querySelectorAll('[data-wing-enhance]').forEach((b) => {
+    b.onclick = async () => {
+      const select = root.querySelector('[data-wing-stones="' + b.dataset.wingEnhance + '"]');
+      const stones = select ? Number(select.value) : 5;
+      b.disabled = true;
+      try {
+        const data = await api('/api/inventory/enhance',
+          { method: 'POST', body: { item_id: b.dataset.wingEnhance, stones } });
+        if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+        const e = data.enhancement || {};
+        toast(e.success
+          ? 'Đập cánh thành công! ' + e.display_name + ' (tỉ lệ ' + e.chance + '%)'
+          : 'Đập cánh thất bại (tỉ lệ ' + e.chance + '%) — ' + e.display_name,
+          e.success ? 'success' : 'error');
+        loadCompanionsView();
+      } catch (err) { toast(err.message, 'error'); b.disabled = false; }
+    };
+  });
+}
+
+/* ---------------- Đấu trường PvP ---------------- */
+async function loadArenaView() {
+  const box = $('arenaContent');
+  if (!currentUser) { box.innerHTML = loginPromptHtml('Đăng nhập để vào đấu trường PvP.'); return; }
+  box.innerHTML = '<p class="muted">Đang tải đấu trường…</p>';
+  try {
+    arenaData = await api('/api/arena');
+    if (arenaData.profile) { currentUser.profile = arenaData.profile; renderAuthArea(); }
+    renderArena();
+  } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+}
+function renderArena() {
+  const data = arenaData;
+  if (!data) return;
+  const a = data.arena || {};
+  const oppCard = (o) => {
+    const cls = CLASS_INFO[o.class] || {};
+    const fs = o.final_stats || {};
+    return '<div class="shop-card"><div class="btn-row">' +
+      '<span class="badge gold">Điểm ' + fmtNum(o.rating) + '</span>' +
+      (o.is_demo ? '<span class="badge">Demo</span>' : '') +
+      (o.guild_tag ? '<span class="badge">[' + esc(o.guild_tag) + ']</span>' : '') + '</div>' +
+      '<h4>' + esc(o.display_name) + '</h4>' +
+      '<p>' + esc(cls.icon || '') + ' ' + esc(o.class_name) + ' cấp ' + o.level +
+      ' · Thắng ' + o.wins + ' / Thua ' + o.losses + '<br>' +
+      'Dame ' + fmtNum(Math.round(fs.damage || 0)) + ' · Máu ' + fmtNum(Math.round(fs.hp || 0)) +
+      ' · Giáp ' + fmtNum(Math.round(fs.armor || 0)) + ' · Tầm ' + fmtNum(Math.round(fs.range || 0)) +
+      (o.pet ? '<br>Pet: ' + esc(o.pet.icon) + ' ' + esc(o.pet.name) + ' cấp ' + o.pet.level : '') + '</p>' +
+      '<button class="btn btn-primary" data-challenge="' + o.user_id + '"' +
+      (a.matches_left <= 0 ? ' disabled title="Hết lượt hôm nay"' : '') + '>Thách đấu 1v1</button></div>';
+  };
+  const lbRows = (data.leaderboard || []).map((e) =>
+    '<tr' + (currentUser && e.user_id === currentUser.id ? ' class="me-row"' : '') + '>' +
+    '<td>' + e.rank + '</td><td>' + esc(e.display_name) + (e.is_demo ? ' <span class="muted small">(demo)</span>' : '') +
+    '</td><td>' + (CLASS_INFO[e.class] ? CLASS_INFO[e.class].icon + ' ' + CLASS_INFO[e.class].name : '—') +
+    '</td><td>' + e.level + '</td><td><strong>' + fmtNum(e.rating) + '</strong></td><td>' +
+    e.wins + '/' + e.losses + '</td></tr>').join('');
+  $('arenaContent').innerHTML =
+    '<div class="panel"><div class="panel-head"><h2>⚔ Đấu trường PvP</h2>' +
+    '<span>Điểm của bạn: <strong class="gold-text" style="font-size:1.2rem">' + fmtNum(a.rating) +
+    '</strong> · Thắng ' + a.wins + ' / Thua ' + a.losses +
+    ' · Lượt hôm nay: ' + a.matches_left + '/' + a.daily_limit + '</span></div>' +
+    '<p class="muted small">Đấu 1v1 với bản sao AI dùng chỉ số/đồ/skill/pet thật của người chơi khác. ' +
+    'WASD di chuyển, vũ khí tự đánh, phím 1–4 dùng kỹ năng lớp, Q bình máu. Thắng cộng điểm ELO + thưởng vàng/kim cương/đá.</p>' +
+    '<h3 style="margin:.8rem 0 .6rem">Đối thủ gợi ý (gần điểm của bạn)</h3>' +
+    '<div class="cards-grid">' + (data.opponents || []).map(oppCard).join('') + '</div>' +
+    '<h3 style="margin:1rem 0 .6rem">Bảng xếp hạng đấu trường</h3>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th>Hạng</th><th>Người chơi</th>' +
+    '<th>Lớp</th><th>Cấp</th><th>Điểm</th><th>Thắng/Thua</th></tr></thead><tbody>' + lbRows +
+    '</tbody></table></div></div>';
+  $('arenaContent').querySelectorAll('[data-challenge]').forEach((b) => {
+    b.onclick = () => {
+      const opponent = (arenaData.opponents || []).find(
+        (o) => String(o.user_id) === b.dataset.challenge);
+      if (opponent) startSpecialRun({ mode: 'arena', opponent });
+    };
+  });
+}
+
+/* ---------------- Bang hội ---------------- */
+async function loadGuildView() {
+  const box = $('guildContent');
+  if (!currentUser) { box.innerHTML = loginPromptHtml('Đăng nhập để tạo/gia nhập bang hội.'); return; }
+  box.innerHTML = '<p class="muted">Đang tải bang hội…</p>';
+  try {
+    guildData = await api('/api/guilds');
+    if (guildData.profile) { currentUser.profile = guildData.profile; renderAuthArea(); }
+    renderGuild();
+  } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+}
+function guildRoleLabel(role) {
+  return { leader: 'Bang chủ', deputy: 'Phó bang', member: 'Thành viên' }[role] || role;
+}
+function renderGuild() {
+  const data = guildData;
+  if (!data) return;
+  const mine = data.my_guild;
+  let html = '<div class="panel"><div class="panel-head"><h2>🏰 Bang hội</h2>' +
+    (mine ? '<span>[' + esc(mine.tag) + '] <strong>' + esc(mine.name) + '</strong> · Cấp bang ' +
+      mine.level + ' · Buff: +' + mine.buff.damage_pct + '% dame, +' + mine.buff.hp_pct +
+      '% máu, +' + mine.buff.speed_pct + '% tốc</span>' : '') + '</div>';
+  if (!mine) {
+    html += '<p class="muted small">Chưa có bang? Tạo bang tốn ' + fmtNum(data.create_cost_gold) +
+      ' vàng, hoặc gia nhập bang bên dưới. Thành viên nhận buff chỉ số theo cấp bang, chat bang và đánh boss bang mỗi ngày.</p>' +
+      '<div class="guild-form">' +
+      '<label class="field">Tên bang<input id="guildName" maxlength="60" placeholder="vd: Hội Hiệp Sĩ Rồng"></label>' +
+      '<label class="field">Tag (2-8 chữ/số)<input id="guildTag" maxlength="8" placeholder="vd: DRAGON"></label>' +
+      '<label class="field">Mô tả<input id="guildDesc" maxlength="500" placeholder="Bang vui vẻ, săn boss mỗi tối…"></label>' +
+      '<label class="field">Kiểu bang<select id="guildOpen"><option value="1">Mở — vào thẳng</option>' +
+      '<option value="0">Kín — xin vào, chờ duyệt</option></select></label>' +
+      '<button class="btn btn-primary" id="btnCreateGuild">Tạo bang · ' + fmtNum(data.create_cost_gold) + ' vàng</button></div>';
+  } else {
+    const isLeader = mine.my_role === 'leader';
+    const canApprove = mine.my_role === 'leader' || mine.my_role === 'deputy';
+    html += '<p class="muted">' + esc(mine.description || '') + '</p>' +
+      '<div class="btn-row">' +
+      '<button class="btn btn-primary" id="btnGuildBoss">🐉 Đánh boss bang hôm nay</button>' +
+      '<span id="guildBossInfo" class="muted small">Đang tải boss bang…</span></div>' +
+      '<h3 style="margin:1rem 0 .6rem">Cống hiến (tăng cấp bang + buff)</h3>' +
+      '<div class="btn-row"><input type="number" id="contributeAmount" value="1000" min="1" style="width:130px">' +
+      '<button class="btn" data-contribute="gold">Cống hiến vàng (100 vàng = 1 điểm)</button>' +
+      '<button class="btn" data-contribute="gems">Cống hiến kim cương (1 ◆ = 2 điểm)</button></div>' +
+      '<h3 style="margin:1rem 0 .6rem">Thành viên (' + mine.member_count + '/' + mine.max_members + ')</h3>' +
+      '<div class="table-wrap"><table class="data-table"><thead><tr><th>Tên</th><th>Cấp</th><th>Vai trò</th>' +
+      '<th>Cống hiến</th><th></th></tr></thead><tbody>' +
+      mine.members.map((m) => '<tr><td>' + esc(m.display_name) + '</td><td>' + m.level + '</td><td>' +
+        guildRoleLabel(m.role) + '</td><td>' + fmtNum(m.contribution) + '</td><td>' +
+        (isLeader && m.role !== 'leader'
+          ? '<button class="btn btn-sm" data-guild-role="' + m.user_id + '" data-role="' +
+            (m.role === 'deputy' ? 'member' : 'deputy') + '">' +
+            (m.role === 'deputy' ? 'Hạ phó bang' : 'Bổ nhiệm phó bang') + '</button> ' +
+            '<button class="btn btn-sm btn-danger" data-guild-kick="' + m.user_id + '">Đuổi</button>'
+          : '') + '</td></tr>').join('') +
+      '</tbody></table></div>';
+    if (canApprove && (data.join_requests || []).length) {
+      html += '<h3 style="margin:1rem 0 .6rem">Đơn xin vào bang</h3>' +
+        data.join_requests.map((r) => '<div class="btn-row" style="margin-bottom:.4rem"><span>' +
+          esc(r.display_name) + ' (cấp ' + r.level + ')</span>' +
+          '<button class="btn btn-sm btn-primary" data-approve="' + r.user_id + '">Duyệt</button>' +
+          '<button class="btn btn-sm" data-reject="' + r.user_id + '">Từ chối</button></div>').join('');
+    }
+    html += '<h3 style="margin:1rem 0 .6rem">💬 Chat bang</h3>' +
+      '<div id="guildChatBox" class="chat-box"><p class="muted small">Đang tải tin nhắn…</p></div>' +
+      '<div class="btn-row" style="margin-top:.5rem"><input id="guildChatInput" maxlength="300" ' +
+      'placeholder="Nhắn gì đó với bang…" style="flex:1;min-width:200px">' +
+      '<button class="btn btn-primary" id="btnGuildChatSend">Gửi</button></div>' +
+      '<div class="btn-row" style="margin-top:1rem">' +
+      (isLeader
+        ? '<button class="btn btn-danger" id="btnDisbandGuild">Giải tán bang</button>'
+        : '<button class="btn btn-danger" id="btnLeaveGuild">Rời bang</button>') + '</div>';
+  }
+  html += '<h3 style="margin:1.2rem 0 .6rem">Bảng xếp hạng bang hội</h3>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th>Hạng</th><th>Bang</th><th>Cấp</th>' +
+    '<th>Điểm</th><th>Thành viên</th><th>Kiểu</th><th></th></tr></thead><tbody>' +
+    (data.guilds || []).map((g, i) => '<tr><td>' + (i + 1) + '</td><td>[' + esc(g.tag) + '] <strong>' +
+      esc(g.name) + '</strong>' + (g.description ? '<br><span class="muted small">' + esc(g.description) + '</span>' : '') +
+      '</td><td>' + g.level + '</td><td>' + fmtNum(g.points) + '</td><td>' + g.member_count + '/' + g.max_members +
+      '</td><td>' + (g.is_open ? 'Mở' : 'Kín') + '</td><td>' +
+      (!mine
+        ? ((data.pending_guild_ids || []).includes(g.id)
+            ? '<span class="badge">Đã gửi đơn</span>'
+            : '<button class="btn btn-sm btn-primary" data-join-guild="' + g.id + '">' +
+              (g.is_open ? 'Gia nhập' : 'Xin vào') + '</button>')
+        : '') + '</td></tr>').join('') +
+    '</tbody></table></div></div>';
+  $('guildContent').innerHTML = html;
+  bindGuildActions();
+  if (mine) { loadGuildChat(); loadGuildBossInfo(); startGuildChatPolling(); }
+}
+function startGuildChatPolling() {
+  stopGuildChatPolling();
+  guildChatTimer = setInterval(() => {
+    if (currentView === 'guild') loadGuildChat(true);
+  }, 5000);
+}
+function stopGuildChatPolling() {
+  if (guildChatTimer) { clearInterval(guildChatTimer); guildChatTimer = null; }
+}
+async function loadGuildChat(silent) {
+  const box = $('guildChatBox');
+  if (!box) return;
+  try {
+    const data = await api('/api/guilds/chat');
+    const messages = data.messages || [];
+    box.innerHTML = messages.length
+      ? messages.map((m) => '<div class="chat-msg"><strong>' + esc(m.display_name) +
+          '</strong> <span class="muted tiny">' + esc(fmtDate(m.created_at)) + '</span><br>' +
+          esc(m.message) + '</div>').join('')
+      : '<p class="muted small">Chưa có tin nhắn nào. Chào bang một câu đi!</p>';
+    box.scrollTop = box.scrollHeight;
+  } catch (e) {
+    if (!silent) box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>';
+  }
+}
+let guildBossData = null;
+async function loadGuildBossInfo() {
+  const info = $('guildBossInfo');
+  try {
+    const data = await api('/api/guilds/boss');
+    guildBossData = data.boss;
+    if (info) {
+      const b = data.boss;
+      info.innerHTML = esc(b.boss_name) + ' · Máu còn <strong>' + fmtNum(b.current_hp) + '/' +
+        fmtNum(b.max_hp) + '</strong> · Sát thương của bạn: ' + fmtNum(b.my_damage) +
+        ' · Lượt còn: ' + b.attempts_left + '/3' +
+        (b.defeated ? ' · <strong>Đã hạ!</strong>' : '') +
+        (b.can_claim ? ' <button class="btn btn-sm btn-primary" id="btnClaimGuildBoss">Nhận thưởng</button>' : '');
+      const claimBtn = $('btnClaimGuildBoss');
+      if (claimBtn) claimBtn.onclick = async () => {
+        try {
+          const res = await api('/api/guilds/boss/claim', { method: 'POST', body: {} });
+          if (res.profile) { currentUser.profile = res.profile; renderAuthArea(); }
+          const r = res.rewards || {};
+          toast('Nhận thưởng boss bang: +' + fmtNum(r.gold) + ' vàng, +◆ ' + r.gems +
+            ', +⛏ ' + r.stones + (r.eggs ? ', +🥚 ' + r.eggs + ' trứng' : ''), 'success');
+          loadGuildBossInfo();
+        } catch (e) { toast(e.message, 'error'); }
+      };
+    }
+    const fightBtn = $('btnGuildBoss');
+    if (fightBtn) {
+      fightBtn.disabled = guildBossData.defeated || guildBossData.attempts_left <= 0;
+      fightBtn.onclick = () => startSpecialRun({ mode: 'guildboss', boss: guildBossData });
+    }
+  } catch (e) {
+    if (info) info.textContent = e.message;
+  }
+}
+function bindGuildActions() {
+  const root = $('guildContent');
+  const createBtn = $('btnCreateGuild');
+  if (createBtn) createBtn.onclick = async () => {
+    try {
+      const data = await api('/api/guilds', { method: 'POST', body: {
+        name: $('guildName').value.trim(), tag: $('guildTag').value.trim(),
+        description: $('guildDesc').value.trim(),
+        is_open: $('guildOpen').value === '1',
+      } });
+      if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+      toast('Đã tạo bang ' + data.guild.name + '!', 'success');
+      loadGuildView();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  root.querySelectorAll('[data-join-guild]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        const data = await api('/api/guilds/' + b.dataset.joinGuild + '/join',
+          { method: 'POST', body: {} });
+        toast(data.message || 'Đã gia nhập bang!', 'success');
+        loadGuildView();
+      } catch (e) { toast(e.message, 'error'); }
+    };
+  });
+  const simpleAction = (selector, fn) => {
+    root.querySelectorAll(selector).forEach((b) => { b.onclick = () => fn(b); });
+  };
+  simpleAction('[data-approve]', async (b) => {
+    try {
+      await api('/api/guilds/requests/approve',
+        { method: 'POST', body: { user_id: Number(b.dataset.approve) } });
+      toast('Đã duyệt thành viên mới!', 'success'); loadGuildView();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  simpleAction('[data-reject]', async (b) => {
+    try {
+      await api('/api/guilds/requests/reject',
+        { method: 'POST', body: { user_id: Number(b.dataset.reject) } });
+      loadGuildView();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  simpleAction('[data-guild-kick]', async (b) => {
+    if (!confirm('Đuổi thành viên này khỏi bang?')) return;
+    try {
+      await api('/api/guilds/kick',
+        { method: 'POST', body: { user_id: Number(b.dataset.guildKick) } });
+      toast('Đã đuổi thành viên.'); loadGuildView();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  simpleAction('[data-guild-role]', async (b) => {
+    try {
+      await api('/api/guilds/role', { method: 'POST',
+        body: { user_id: Number(b.dataset.guildRole), role: b.dataset.role } });
+      loadGuildView();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  simpleAction('[data-contribute]', async (b) => {
+    const amount = Number(($('contributeAmount') || {}).value || 0);
+    try {
+      const data = await api('/api/guilds/contribute', { method: 'POST',
+        body: { currency: b.dataset.contribute, amount } });
+      if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+      toast('Cống hiến +' + fmtNum(data.points_gained) + ' điểm bang' +
+        (data.guild.level > data.guild_level_before
+          ? ' — BANG LÊN CẤP ' + data.guild.level + ', buff mạnh hơn!' : ''), 'success');
+      loadGuildView();
+    } catch (e) { toast(e.message, 'error'); }
+  });
+  const sendBtn = $('btnGuildChatSend');
+  const chatInput = $('guildChatInput');
+  const sendChat = async () => {
+    const message = chatInput.value.trim();
+    if (!message) return;
+    try {
+      await api('/api/guilds/chat', { method: 'POST', body: { message } });
+      chatInput.value = '';
+      loadGuildChat(true);
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  if (sendBtn) sendBtn.onclick = sendChat;
+  if (chatInput) chatInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendChat();
+  });
+  const leaveBtn = $('btnLeaveGuild');
+  if (leaveBtn) leaveBtn.onclick = async () => {
+    if (!confirm('Rời bang hội? Buff bang sẽ mất.')) return;
+    try {
+      const data = await api('/api/guilds/leave', { method: 'POST', body: {} });
+      if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+      stopGuildChatPolling();
+      toast('Đã rời bang.');
+      loadGuildView();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const disbandBtn = $('btnDisbandGuild');
+  if (disbandBtn) disbandBtn.onclick = async () => {
+    if (!confirm('Giải tán bang? Toàn bộ thành viên, chat và boss bang sẽ bị xóa.')) return;
+    try {
+      const data = await api('/api/guilds/mine', { method: 'DELETE' });
+      if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+      stopGuildChatPolling();
+      toast('Đã giải tán bang.');
+      loadGuildView();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+}
+
+/* ---------------- Sự kiện / Boss thế giới / Tháp ---------------- */
+async function loadEventsView() {
+  const box = $('eventsContent');
+  if (!currentUser) { box.innerHTML = loginPromptHtml('Đăng nhập để đánh boss thế giới, điểm danh và leo tháp.'); return; }
+  box.innerHTML = '<p class="muted">Đang tải sự kiện…</p>';
+  try {
+    const [worldBoss, events, tower] = await Promise.all([
+      api('/api/world-boss'), api('/api/events'), api('/api/tower'),
+    ]);
+    eventsData = { worldBoss, events, tower };
+    if (events.profile) { currentUser.profile = events.profile; renderAuthArea(); }
+    renderEvents();
+    startEventsPolling();
+  } catch (e) { box.innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+}
+function startEventsPolling() {
+  stopEventsPolling();
+  eventsTimer = setInterval(async () => {
+    if (currentView !== 'events') { stopEventsPolling(); return; }
+    try {
+      const worldBoss = await api('/api/world-boss');
+      if (eventsData) { eventsData.worldBoss = worldBoss; renderEvents(true); }
+    } catch (e) { /* polling lỗi thì giữ dữ liệu cũ */ }
+  }, 8000);
+}
+function stopEventsPolling() {
+  if (eventsTimer) { clearInterval(eventsTimer); eventsTimer = null; }
+}
+function countdownText(iso) {
+  if (!iso) return '';
+  const diff = new Date(iso) - new Date();
+  if (diff <= 0) return 'đang diễn ra';
+  const totalMin = Math.floor(diff / 60000);
+  const h = Math.floor(totalMin / 60), m = totalMin % 60, s = Math.floor(diff / 1000) % 60;
+  return (h ? h + ' giờ ' : '') + m + ' phút ' + s + ' giây';
+}
+function bossLeaderboardHtml(boss) {
+  if (!boss || !(boss.leaderboard || []).length) {
+    return '<p class="muted small">Chưa ai gây sát thương.</p>';
+  }
+  return '<div class="table-wrap"><table class="data-table"><thead><tr><th>Hạng</th><th>Người chơi</th>' +
+    '<th>Sát thương</th><th>Lượt</th></tr></thead><tbody>' +
+    boss.leaderboard.map((r) => '<tr' + (currentUser && r.user_id === currentUser.id ? ' class="me-row"' : '') +
+      '><td>' + r.rank + '</td><td>' + esc(r.display_name) + '</td><td>' + fmtNum(r.damage) +
+      '</td><td>' + r.attempts + '</td></tr>').join('') + '</tbody></table></div>';
+}
+function renderEvents(keepScroll) {
+  const data = eventsData;
+  if (!data) return;
+  const wb = data.worldBoss || {};
+  const active = wb.active;
+  const previous = wb.previous;
+  const ev = (data.events && data.events.event) || wb.event || {};
+  const checkin = (data.events && data.events.checkin) || {};
+  const tower = data.tower || {};
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  let bossHtml = '';
+  if (active) {
+    const pct = active.max_hp ? Math.round(active.current_hp / active.max_hp * 100) : 0;
+    bossHtml = '<h3>🐲 ' + esc(active.boss_name) + (active.manual ? ' (admin mở)' : '') + '</h3>' +
+      '<div class="bar bar-hp" style="height:22px"><div class="bar-fill" style="width:' + pct + '%"></div>' +
+      '<span class="bar-text">' + fmtNum(active.current_hp) + ' / ' + fmtNum(active.max_hp) + ' máu (' + pct + '%)</span></div>' +
+      '<p class="muted small">Kết thúc lúc ' + esc(fmtDate(active.ends_at)) +
+      (active.defeated ? ' · <strong>ĐÃ BỊ HẠ!</strong>' : '') +
+      (active.my ? ' · Sát thương của bạn: <strong>' + fmtNum(active.my.damage) +
+        '</strong> (hạng ' + active.my.rank + ')' : '') + '</p>' +
+      '<div class="btn-row">' +
+      (!active.defeated
+        ? '<button class="btn btn-primary btn-lg" id="btnFightWorldBoss">Vào đánh boss thế giới</button>' : '') +
+      (active.can_claim
+        ? '<button class="btn btn-primary" id="btnClaimWorldBoss">Nhận thưởng theo hạng</button>' : '') +
+      '</div>' + bossLeaderboardHtml(active);
+  } else {
+    bossHtml = '<h3>🐲 Boss thế giới</h3><p class="muted">Hiện không có đợt boss nào. Boss xuất hiện lúc ' +
+      (wb.schedule ? wb.schedule.hours_vn.join('h, ') + 'h' : '9h, 13h, 19h, 21h') +
+      ' (giờ VN), mỗi đợt ' + (wb.schedule ? wb.schedule.duration_minutes : 30) + ' phút.' +
+      (wb.schedule && wb.schedule.next_starts_at
+        ? '<br>Đợt kế: <strong>' + esc(wb.schedule.next_boss_name) + '</strong> sau ' +
+          '<strong id="worldBossCountdown">' + countdownText(wb.schedule.next_starts_at) + '</strong>.'
+        : '') + '</p>' +
+      (previous
+        ? '<h4>Kết quả đợt trước: ' + esc(previous.boss_name) +
+          (previous.defeated ? ' — ĐÃ BỊ HẠ' : ' — chưa hạ được') + '</h4>' +
+          bossLeaderboardHtml(previous) +
+          (previous.can_claim
+            ? '<button class="btn btn-primary" id="btnClaimWorldBoss">Nhận thưởng đợt trước</button>' : '')
+        : '');
+  }
+  if (isAdmin) {
+    bossHtml += '<div class="panel" style="margin-top:.8rem"><h4>Admin: mở boss thế giới thủ công (demo)</h4>' +
+      '<div class="btn-row"><input id="adminBossName" value="Ma Vương Thử Nghiệm" maxlength="80">' +
+      '<input id="adminBossHp" type="number" value="500000" min="10000" style="width:140px">' +
+      '<button class="btn" id="btnAdminWorldBoss">Mở đợt boss ngay</button></div></div>';
+  }
+  const checkinHtml = '<h3>📅 Điểm danh 7 ngày</h3><div class="cards-grid">' +
+    (checkin.rewards || []).map((r) => {
+      const claimed = r.day <= (checkin.day || 0) && checkin.claimed_today
+        ? true : r.day < (checkin.next_day || 1) && (checkin.day || 0) > 0 && !checkin.can_claim;
+      const isNext = checkin.can_claim && r.day === checkin.next_day;
+      return '<div class="shop-card' + (isNext ? ' rarity-border-legendary' : '') + '">' +
+        '<h4>Ngày ' + r.day + (isNext ? ' — hôm nay' : '') + '</h4><p>' +
+        [r.gold ? fmtNum(r.gold) + ' vàng' : '', r.gems ? '◆ ' + r.gems : '',
+         r.stones ? '⛏ ' + r.stones + ' đá' : '', r.eggs ? '🥚 ' + r.eggs + ' trứng pet' : '']
+          .filter(Boolean).join(' · ') + '</p>' +
+        (claimed ? '<span class="badge ok">Đã nhận</span>' : '') + '</div>';
+    }).join('') + '</div>' +
+    '<button class="btn btn-primary" id="btnCheckin"' + (checkin.can_claim ? '' : ' disabled') + '>' +
+    (checkin.can_claim ? 'Điểm danh nhận quà ngày ' + checkin.next_day : 'Đã điểm danh hôm nay') + '</button>';
+  const towerRows = (tower.leaderboard || []).map((e) =>
+    '<tr' + (currentUser && e.user_id === currentUser.id ? ' class="me-row"' : '') + '><td>' + e.rank +
+    '</td><td>' + esc(e.display_name) + (e.is_demo ? ' <span class="muted small">(demo)</span>' : '') +
+    '</td><td>' + (CLASS_INFO[e.class] ? CLASS_INFO[e.class].icon + ' ' + CLASS_INFO[e.class].name : '—') +
+    '</td><td>' + e.level + '</td><td><strong>Tầng ' + e.best_floor + '</strong></td><td>' +
+    e.total_runs + '</td></tr>').join('');
+  $('eventsContent').innerHTML =
+    '<div class="panel event-banner"><h2>🎉 ' + esc(ev.name || 'Sự kiện') + '</h2>' +
+    '<p>' + esc(ev.description || '') + '</p>' +
+    '<p class="muted small">' + esc(ev.starts_on || '') + ' → ' + esc(ev.ends_on || '') + '</p></div>' +
+    '<div class="panel">' + bossHtml + '</div>' +
+    '<div class="panel">' + checkinHtml + '</div>' +
+    '<div class="panel"><div class="panel-head"><h2>🗼 Tháp vô tận</h2>' +
+    '<span>Kỷ lục của bạn: <strong class="gold-text">Tầng ' +
+    fmtNum(tower.tower ? tower.tower.best_floor : 0) + '</strong></span></div>' +
+    '<p class="muted small">Leo tầng vô tận: quái mạnh dần, mỗi 5 tầng có boss. Chết hoặc bấm Rút lui để nộp kết quả, ' +
+    'thưởng theo tầng cao nhất. Chọn chế độ Tháp vô tận ở màn Chơi hoặc bấm nút dưới.</p>' +
+    '<button class="btn btn-primary btn-lg" id="btnStartTower">Leo tháp ngay</button>' +
+    '<h3 style="margin:1rem 0 .6rem">Bảng xếp hạng tháp</h3>' +
+    '<div class="table-wrap"><table class="data-table"><thead><tr><th>Hạng</th><th>Người chơi</th>' +
+    '<th>Lớp</th><th>Cấp</th><th>Kỷ lục</th><th>Lượt leo</th></tr></thead><tbody>' + towerRows +
+    '</tbody></table></div></div>';
+
+  const fightBtn = $('btnFightWorldBoss');
+  if (fightBtn) fightBtn.onclick = () => startSpecialRun({ mode: 'worldboss', boss: active });
+  const claimBtn = $('btnClaimWorldBoss');
+  if (claimBtn) claimBtn.onclick = async () => {
+    try {
+      const res = await api('/api/world-boss/claim', { method: 'POST', body: {} });
+      if (res.profile) { currentUser.profile = res.profile; renderAuthArea(); }
+      const r = res.rewards || {};
+      toast('Nhận thưởng boss thế giới hạng ' + res.rank + ': +' + fmtNum(r.gold) +
+        ' vàng, +◆ ' + r.gems + ', +⛏ ' + r.stones +
+        (r.eggs ? ', +🥚 ' + r.eggs + ' trứng' : '') +
+        (res.wing ? (res.wing.duplicate ? ' · Cánh trùng đổi đá/kim cương'
+          : ' · Nhận cánh ' + res.wing.name + '!') : ''), 'success');
+      loadEventsView();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const checkinBtn = $('btnCheckin');
+  if (checkinBtn) checkinBtn.onclick = async () => {
+    try {
+      const res = await api('/api/events/checkin', { method: 'POST', body: {} });
+      if (res.profile) { currentUser.profile = res.profile; renderAuthArea(); }
+      const r = res.reward || {};
+      toast('Điểm danh ngày ' + r.day + ': +' + fmtNum(r.gold) + ' vàng' +
+        (r.gems ? ', +◆ ' + r.gems : '') + (r.stones ? ', +⛏ ' + r.stones : '') +
+        (r.eggs ? ', +🥚 trứng pet' : ''), 'success');
+      loadEventsView();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const towerBtn = $('btnStartTower');
+  if (towerBtn) towerBtn.onclick = () => {
+    selection.mode = 'tower'; saveSelection(); renderSelection();
+    switchView('play');
+    startRun();
+  };
+  const adminBtn = $('btnAdminWorldBoss');
+  if (adminBtn) adminBtn.onclick = async () => {
+    try {
+      await api('/api/admin/world-boss/start', { method: 'POST', body: {
+        boss_name: $('adminBossName').value.trim() || 'Ma Vương Thử Nghiệm',
+        max_hp: Number($('adminBossHp').value || 500000),
+        duration_minutes: 30,
+      } });
+      toast('Đã mở đợt boss thế giới!', 'success');
+      loadEventsView();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+}
+
+/* ================================================================
    GAME ENGINE — Canvas 960x600, vẽ bằng shapes, không asset ngoài
    ================================================================ */
 const W = 960, H = 600;
@@ -1614,6 +2305,7 @@ const G = {};
 function permanentUpgrades() {
   const save = (currentUser && currentUser.profile && currentUser.profile.save_data) || {};
   const ch = characterData();
+  const companions = (ch && ch.companions) || {};
   return {
     upgrades: save.upgrades || {},
     skin: save.selected_skin || 'skin_default',
@@ -1625,7 +2317,19 @@ function permanentUpgrades() {
     finalStats: currentFinalStats(),
     passiveStats: (currentUser && ch && ch.passive_stats) || {},
     accountLevel: currentUser && ch ? ch.level : 1,
+    pet: companions.selected_pet || null,
+    mount: (companions.mounts || []).find((m) => m.selected) || null,
+    wing: (companions.wings || []).find((w) => w.selected) || null,
   };
+}
+/* Trận đặc biệt: đấu trường / boss thế giới / boss bang (null = ván thường). */
+let specialRun = null;
+function startSpecialRun(spec) {
+  if (!currentUser) { openAuth('login'); return; }
+  if (!currentClassId()) { openClassModal(true); toast('Hãy chọn lớp nhân vật trước khi chơi.'); return; }
+  specialRun = spec;
+  switchView('play');
+  startRun();
 }
 const WEAPON_BASE = {
   sword: { damage: 27, fireInterval: 0.62, range: 96, critBonus: 0, speedBonus: 0, hpBonus: 30, aoe: 0 },
@@ -1633,7 +2337,7 @@ const WEAPON_BASE = {
   staff: { damage: 35, fireInterval: 0.95, range: 335, critBonus: 0, speedBonus: 0, hpBonus: 10, aoe: 78 },
 };
 function resetRun() {
-  const { upgrades, skin, selectedEffect, equipmentStats, inventory, weaponType, classId, finalStats, passiveStats, accountLevel } = permanentUpgrades();
+  const { upgrades, skin, selectedEffect, equipmentStats, inventory, weaponType, classId, finalStats, passiveStats, accountLevel, pet, mount, wing } = permanentUpgrades();
   const cfg = gameConfig;
   const map = selectedMap();
   const diff = selectedDifficulty();
@@ -1643,7 +2347,12 @@ function resetRun() {
   const effectId = selectedEffect || skinVisual.effect || null;
   G.state = 'menu';           // menu | playing | paused | levelup | won | over
   G.cfg = { ...cfg };
-  G.mode = selection.mode;
+  G.mode = specialRun ? specialRun.mode : selection.mode;
+  G.special = specialRun;
+  G.damageDealt = 0;
+  G.opponent = null;
+  G.sharedBoss = null;
+  G.arenaResult = null;
   G.map = map;
   G.diff = diff;
   G.weaponType = weaponType;
@@ -1675,7 +2384,8 @@ function resetRun() {
   const maxHp = Math.round(finalStats.hp || 140);
   const spellDamage = (finalStats.magic || 0) + (finalStats.damage || 0) * 0.35;
   G.player = {
-    x: G.mode === 'hunt' ? 90 : W / 2, y: G.mode === 'hunt' ? H / 2 : H / 2 + 110,
+    x: G.mode === 'hunt' ? 90 : G.mode === 'arena' ? 180 : W / 2,
+    y: G.mode === 'defense' ? H / 2 + 110 : H / 2,
     r: 16, angle: 0, walkPhase: 0, moving: false,
     maxHp,
     damage: weaponType === 'staff' ? spellDamage : (finalStats.damage || base.damage),
@@ -1700,6 +2410,13 @@ function resetRun() {
     color: skinVisual.body, hurtFlash: 0, speedBoostUntil: 0,
   };
   G.player.hp = G.player.maxHp;
+  // Pet đi theo + thú cưỡi + cánh (chỉ số đã cộng trong finalStats server).
+  G.pet = pet ? {
+    info: pet, x: G.player.x - 44, y: G.player.y + 26, r: 13 + pet.evolution_stage * 2.5,
+    angle: 0, walkPhase: 0, attackTimer: 0.6, healTimer: 1,
+  } : null;
+  G.mount = mount;
+  G.wing = wing;
   G.castle = { x: W / 2, y: H / 2, r: 48, maxHp: 650, hp: 650, hurtFlash: 0 };
   G.enemies = []; G.arrows = []; G.enemyShots = []; G.towers = [];
   G.pickups = []; G.particles = []; G.floaters = []; G.effects = [];
@@ -1715,6 +2432,10 @@ function resetRun() {
 }
 function computeScore() {
   const progress = G.mode === 'hunt' ? (G.hunt ? G.hunt.zone : 0) : G.wave;
+  if (['arena', 'worldboss', 'guildboss'].includes(G.mode)) {
+    G.score = Math.round(G.damageDealt || 0);
+    return G.score;
+  }
   G.score = G.kills * 15 + G.bossKills * 400 + Math.max(0, progress - 1) * 250 +
     G.goldEarned + Math.floor(G.time) * 2 + (G.won ? 1500 : 0);
   return G.score;
@@ -1731,6 +2452,25 @@ function isBossWave(wave) { return wave > 0 && wave % Math.max(1, G.cfg.boss_eve
 function startWave(wave) {
   G.wave = wave;
   const queue = [];
+  if (G.mode === 'tower') {
+    // Tháp vô tận: mỗi wave = 1 tầng, mỗi 5 tầng có boss, quái đông dần.
+    if (wave % 5 === 0) {
+      queue.push('boss');
+      for (let i = 0; i < 4 + wave; i++) queue.push(pickEnemyType(wave));
+      G.spawnInterval = 1.4;
+      showBanner('TẦNG ' + wave + ' — BOSS THÁP!', true);
+      sfx.boss();
+    } else {
+      const count = 7 + wave * 2;
+      for (let i = 0; i < count; i++) queue.push(pickEnemyType(wave));
+      G.spawnInterval = clamp(1.0 - wave * 0.03, 0.35, 1.0);
+      showBanner('THÁP VÔ TẬN — TẦNG ' + wave, false);
+    }
+    G.spawnQueue = queue;
+    G.spawnTimer = 0.4;
+    updateHUD(true);
+    return;
+  }
   if (isBossWave(wave)) {
     queue.push('boss');
     const minions = 6 + wave;
@@ -1775,26 +2515,36 @@ function spawnEnemy(type, opts = {}) {
   const tier = (G.map && G.map.loot_tier) || 1;
   const progressScale = G.mode === 'hunt'
     ? 1 + ((G.hunt.zone || 1) - 1) * 0.55 + (tier - 1) * 0.38
-    : 1 + (G.wave - 1) * 0.21 + (tier - 1) * 0.18;
+    : G.mode === 'tower'
+      ? 1 + (G.wave - 1) * 0.34 + (tier - 1) * 0.18
+      : 1 + (G.wave - 1) * 0.21 + (tier - 1) * 0.18;
   const hpScale = progressScale * (Number(G.cfg.monster_hp) || 1) * diff.monster_hp;
   const dmgScale = (G.mode === 'hunt'
     ? 1 + ((G.hunt.zone || 1) - 1) * 0.3 + (tier - 1) * 0.15
-    : 1 + (G.wave - 1) * 0.07) * (Number(G.cfg.monster_damage) || 1) * diff.monster_damage;
+    : G.mode === 'tower'
+      ? 1 + (G.wave - 1) * 0.11
+      : 1 + (G.wave - 1) * 0.07) * (Number(G.cfg.monster_damage) || 1) * diff.monster_damage;
   let hp;
   if (type === 'boss') {
     hp = G.mode === 'hunt'
       ? (620 + (G.hunt.zone || 1) * 300 + tier * 140) * (Number(G.cfg.monster_hp) || 1) * diff.monster_hp
-      : (base.hp + G.wave * 65) * (Number(G.cfg.monster_hp) || 1) * diff.monster_hp;
+      : G.mode === 'tower'
+        ? (520 + G.wave * 150) * (Number(G.cfg.monster_hp) || 1) * diff.monster_hp
+        : (base.hp + G.wave * 65) * (Number(G.cfg.monster_hp) || 1) * diff.monster_hp;
   } else {
     hp = base.hp * hpScale * rand(0.9, 1.1);
   }
+  if (opts.hp) hp = opts.hp;
   const mapMonsters = (G.map && G.map.monsters) || {};
   const e = {
-    type, x, y, r: base.r, hp, maxHp: hp,
-    name: type === 'boss' ? ((G.map && G.map.boss_name) || 'Boss') : (mapMonsters[type] || type),
+    type, x, y, r: opts.r || base.r, hp, maxHp: opts.maxHp || hp,
+    name: opts.name || (type === 'boss'
+      ? (G.mode === 'tower' ? 'Boss Tháp tầng ' + G.wave : ((G.map && G.map.boss_name) || 'Boss'))
+      : (mapMonsters[type] || type)),
     tint: G.map && G.map.theme ? G.map.theme.monster_tint : null,
-    speed: base.speed * rand(0.9, 1.08),
-    damage: base.damage * dmgScale,
+    speed: (opts.speed || base.speed) * rand(0.9, 1.08),
+    damage: opts.damage || base.damage * dmgScale,
+    isSharedBoss: !!opts.isSharedBoss,
     gold: Math.round(base.gold * (Number(G.cfg.gold_reward) || 1) * diff.reward_multiplier),
     xp: Math.max(1, Math.round(base.xp * (Number(G.cfg.xp_reward) || 1))),
     attackTimer: rand(0.2, 0.7), shootTimer: rand(1.2, 2.2),
@@ -1896,6 +2646,8 @@ function playerDamageMul() {
 function damageEnemy(e, dmg, isCrit) {
   if (e.dead) return;
   if (e.type === 'boss' && G.player.bossDamagePct) dmg *= 1 + G.player.bossDamagePct / 100;
+  if (e.type === 'opponent' && e.armor) dmg *= 100 / (100 + Math.max(0, e.armor));
+  G.damageDealt = (G.damageDealt || 0) + Math.min(dmg, Math.max(0, e.hp));
   e.hp -= dmg; e.flash = 0.12;
   if (G.player.lifestealPct) {
     G.player.hp = clamp(G.player.hp + dmg * G.player.lifestealPct / 100, 0, G.player.maxHp);
@@ -1930,6 +2682,12 @@ function applyEffectHit(e, dmg) {
 }
 function killEnemy(e) {
   e.dead = true;
+  if (e.type === 'opponent') {
+    burst(e.x, e.y, '#ffd94d', 46, 230);
+    G.arenaResult = { won: true };
+    gameOver(true, 'Bạn đã hạ ' + e.name + ' trong đấu trường!');
+    return;
+  }
   G.kills++;
   burst(e.x, e.y, e.type === 'boss' ? '#e0524d' : '#8fce6a', e.type === 'boss' ? 42 : 12, e.type === 'boss' ? 220 : 140);
   sfx.hit();
@@ -1939,7 +2697,12 @@ function killEnemy(e) {
     G.bossKills++;
     G.bossRef = null;
     G.shake = 10;
-    if (G.mode === 'hunt') {
+    if (e.isSharedBoss) {
+      dropPickup(e.x - 30, e.y + 16, 'gems', 10);
+      dropPickup(e.x + 30, e.y + 16, 'stones', 8);
+      dropPickup(e.x, e.y - 34, 'item', 'Trứng pet bí ẩn');
+      gameOver(true, 'Đã hạ ' + e.name + '! Nộp sát thương để nhận thưởng theo hạng/đóng góp.');
+    } else if (G.mode === 'hunt') {
       onHuntBossKilled(e);
     } else {
       dropPickup(e.x - 24, e.y + 10, 'gold', Math.round(e.gold * 0.6 * G.gainMul));
@@ -1999,7 +2762,17 @@ function hurtPlayer(dmg) {
       sfx.levelup();
       return;
     }
-    p.hp = 0; gameOver(false, 'Hiệp sĩ đã ngã xuống trước cổng thành.');
+    p.hp = 0;
+    if (G.mode === 'arena') {
+      G.arenaResult = { won: false };
+      gameOver(false, 'Bạn đã thua trong đấu trường. Luyện thêm rồi tái đấu nhé!');
+    } else if (G.mode === 'worldboss' || G.mode === 'guildboss') {
+      gameOver(false, 'Bạn đã ngã xuống, nhưng sát thương đã gây vẫn được nộp cho bang/toàn server.');
+    } else if (G.mode === 'tower') {
+      gameOver(false, 'Bạn đã dừng ở tầng ' + G.wave + ' của Tháp vô tận.');
+    } else {
+      gameOver(false, 'Hiệp sĩ đã ngã xuống trước cổng thành.');
+    }
   }
 }
 function hurtCastle(dmg) {
@@ -2050,6 +2823,231 @@ function triggerChainLightning(level) {
   if (hitSet.size) sfx.lightning();
 }
 
+/* ---- Pet đồng hành: đi theo, đánh phụ, nhặt đồ ---- */
+function updatePet(dt) {
+  const pet = G.pet, p = G.player;
+  if (!pet || !pet.info) return;
+  const info = pet.info;
+  // Vị trí bám theo: sau lưng chủ, lệch sang trái.
+  const followX = p.x - Math.cos(p.angle) * 46 - 14;
+  const followY = p.y - Math.sin(p.angle) * 30 + 24;
+  // Ưu tiên chạy tới đồ rơi gần pet để nhặt hộ.
+  let targetX = followX, targetY = followY;
+  let nearestPickup = null, npd = 170 * 170;
+  for (const pk of G.pickups) {
+    const d = dist2(pet.x, pet.y, pk.x, pk.y);
+    if (d < npd) { npd = d; nearestPickup = pk; }
+  }
+  if (nearestPickup) { targetX = nearestPickup.x; targetY = nearestPickup.y; }
+  const dx = targetX - pet.x, dy = targetY - pet.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist > 8) {
+    const speed = 265 + info.level * 3 + info.evolution_stage * 22;
+    pet.x += (dx / dist) * Math.min(dist, speed * dt);
+    pet.y += (dy / dist) * Math.min(dist, speed * dt);
+    pet.angle = Math.atan2(dy, dx);
+    pet.walkPhase += dt * 12;
+  }
+  // Tiên hoa hồi máu theo thời gian.
+  if (info.id === 'pet_fairy') {
+    pet.healTimer -= dt;
+    if (pet.healTimer <= 0) {
+      pet.healTimer = 1;
+      const heal = p.maxHp * (0.004 + info.level * 0.00035);
+      if (p.hp < p.maxHp) {
+        p.hp = clamp(p.hp + heal, 0, p.maxHp);
+        if (Math.random() < 0.5) addFloater(p.x, p.y - 40, '+' + Math.round(heal) + ' 🧚', '#a5e392', 12);
+      }
+    }
+  }
+  // Đánh phụ: chọn quái gần pet nhất trong tầm.
+  pet.attackTimer -= dt;
+  if (pet.attackTimer > 0) return;
+  const rarityMul = { common: 0.16, rare: 0.24, epic: 0.34, legendary: 0.48 }[info.rarity] || 0.2;
+  const petDamage = p.damage * rarityMul * (0.7 + info.level * 0.045) *
+    (1 + info.evolution_stage * 0.25);
+  let nearest = null, nd = 300 * 300;
+  for (const e of G.enemies) {
+    if (e.dead) continue;
+    const d = dist2(pet.x, pet.y, e.x, e.y);
+    if (d < nd) { nd = d; nearest = e; }
+  }
+  if (!nearest) { pet.attackTimer = 0.25; return; }
+  pet.angle = Math.atan2(nearest.y - pet.y, nearest.x - pet.x);
+  const kind = (info.visual && info.visual.kind) || '';
+  if (kind === 'dragon') {
+    pet.attackTimer = 1.6;
+    G.effects.push({ kind: 'blast', x: nearest.x, y: nearest.y, r: 92,
+      ttl: 0.35, maxTtl: 0.35, color: '#e8762d' });
+    [...G.enemies].forEach((e) => {
+      if (dist2(e.x, e.y, nearest.x, nearest.y) <= 92 * 92) {
+        damageEnemy(e, petDamage, false);
+        e.dotDps = Math.max(e.dotDps, petDamage * 0.18);
+        e.dotTimer = Math.max(e.dotTimer, 2); e.dotColor = '#e8762d';
+      }
+    });
+    burst(nearest.x, nearest.y, '#e8762d', 14, 160);
+  } else if (kind === 'golem') {
+    pet.attackTimer = 1.8;
+    G.effects.push({ kind: 'blast', x: pet.x, y: pet.y, r: 105,
+      ttl: 0.3, maxTtl: 0.3, color: '#b8a37e' });
+    [...G.enemies].forEach((e) => {
+      if (dist2(e.x, e.y, pet.x, pet.y) <= 105 * 105) damageEnemy(e, petDamage * 0.9, false);
+    });
+    G.shake = Math.max(G.shake, 3);
+  } else if (kind === 'phoenix') {
+    pet.attackTimer = 1.1;
+    const ang = Math.atan2(nearest.y - pet.y, nearest.x - pet.x);
+    G.arrows.push({ x: pet.x, y: pet.y - 8, vx: Math.cos(ang) * 430,
+      vy: Math.sin(ang) * 430, dmg: petDamage, crit: false, ttl: 0.9,
+      fromTower: false, orb: true, aoe: 58, effectId: 'effect_fire' });
+  } else if (kind === 'wolf') {
+    pet.attackTimer = 0.85;
+    const crit = Math.random() < 0.45;
+    damageEnemy(nearest, petDamage * (crit ? 2.2 : 1), crit);
+    burst(nearest.x, nearest.y, '#dfe9f5', 5, 110);
+  } else if (kind === 'bat') {
+    pet.attackTimer = 0.95;
+    damageEnemy(nearest, petDamage, false);
+    p.hp = clamp(p.hp + petDamage * 0.22, 0, p.maxHp);
+    burst(nearest.x, nearest.y, '#a855f7', 5, 100);
+  } else if (kind === 'slime') {
+    pet.attackTimer = 1.3;
+    damageEnemy(nearest, petDamage * 0.8, false);
+    nearest.slowTimer = Math.max(nearest.slowTimer, 1.4);
+    nearest.slowFactor = 0.6;
+    burst(nearest.x, nearest.y, '#6fbf5a', 6, 90);
+  } else if (kind === 'unicorn') {
+    pet.attackTimer = 1.15;
+    [...G.enemies].forEach((e) => {
+      if (dist2(e.x, e.y, nearest.x, nearest.y) <= 76 * 76) {
+        damageEnemy(e, petDamage * 0.85, false);
+      }
+    });
+    burst(nearest.x, nearest.y, '#ec7fb0', 10, 130);
+  } else { // fairy bắn bụi phép
+    pet.attackTimer = 1.2;
+    const ang = Math.atan2(nearest.y - pet.y, nearest.x - pet.x);
+    G.arrows.push({ x: pet.x, y: pet.y - 10, vx: Math.cos(ang) * 470,
+      vy: Math.sin(ang) * 470, dmg: petDamage * 0.8, crit: false, ttl: 0.8,
+      fromTower: false, orb: false, effectId: 'effect_rainbow' });
+  }
+  G.enemies = G.enemies.filter((e) => !e.dead);
+}
+
+/* ---- Đối thủ PvP (bản sao AI) ---- */
+function spawnOpponent(snapshot) {
+  const fs = snapshot.final_stats || {};
+  const hp = Math.max(120, Math.round(fs.hp || 300));
+  const opp = {
+    type: 'opponent', x: W - 180, y: H / 2, r: 16, hp, maxHp: hp,
+    name: snapshot.display_name || snapshot.username,
+    snapshot, classId: snapshot.class, weaponType: snapshot.weapon_type,
+    damage: fs.damage || 25, magic: fs.magic || 0, armor: fs.armor || 0,
+    range: fs.range || 300, speed: Math.min(fs.speed || 210, 300),
+    critChance: clamp((fs.crit || 5) / 100, 0, 0.7),
+    angle: Math.PI, walkPhase: 0, flash: 0, attackTimer: 0.8,
+    skillTimer: rand(3.5, 5.5), strafeDir: 1, strafeTimer: 1.6,
+    slowTimer: 0, slowFactor: 1, dotDps: 0, dotTimer: 0, dead: false,
+    gold: 0, xp: 0,
+  };
+  G.opponent = opp;
+  G.enemies.push(opp);
+  showBanner('ĐẤU TRƯỜNG — ' + String(opp.name).toUpperCase() + ' (' +
+    (CLASS_INFO[opp.classId] ? CLASS_INFO[opp.classId].name : '') + ' cấp ' +
+    snapshot.level + ', điểm ' + snapshot.rating + ')', true);
+  return opp;
+}
+function updateOpponent(dt) {
+  const e = G.opponent, p = G.player;
+  if (!e || e.dead) return;
+  e.flash = Math.max(0, e.flash - dt);
+  e.walkPhase += dt * 10;
+  if (e.slowTimer > 0) e.slowTimer -= dt;
+  if (e.frozenTimer > 0) { e.frozenTimer -= dt; return; }
+  const dx = p.x - e.x, dy = p.y - e.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  e.angle = Math.atan2(dy, dx);
+  const wantRange = e.weaponType === 'sword' ? 74 : Math.min(e.range * 0.72, 285);
+  e.strafeTimer -= dt;
+  if (e.strafeTimer <= 0) { e.strafeTimer = rand(1.1, 2.2); e.strafeDir *= -1; }
+  let mx = 0, my = 0;
+  if (dist > wantRange + 18) { mx = dx / dist; my = dy / dist; }
+  else if (dist < wantRange - 42 && e.weaponType !== 'sword') { mx = -dx / dist; my = -dy / dist; }
+  // Lướt ngang để né đạn như người chơi thật.
+  mx += (-dy / dist) * e.strafeDir * 0.55;
+  my += (dx / dist) * e.strafeDir * 0.55;
+  const mLen = Math.hypot(mx, my) || 1;
+  const slow = e.slowTimer > 0 ? (e.slowFactor || 0.55) : 1;
+  e.x = clamp(e.x + (mx / mLen) * e.speed * slow * dt, e.r, W - e.r);
+  e.y = clamp(e.y + (my / mLen) * e.speed * slow * dt, e.r, H - e.r);
+  // Tấn công theo loại vũ khí.
+  e.attackTimer -= dt;
+  if (e.attackTimer <= 0 && dist <= e.range + 30) {
+    const crit = Math.random() < e.critChance;
+    const baseDmg = (e.weaponType === 'staff' ? e.magic + e.damage * 0.35 : e.damage) *
+      (crit ? 2 : 1);
+    if (e.weaponType === 'sword') {
+      e.attackTimer = 0.72;
+      G.effects.push({ kind: 'slash', x: e.x, y: e.y, angle: e.angle, arc: 1.1,
+        r: e.range + 12, ttl: 0.22, maxTtl: 0.22, color: '#ffb3ae' });
+      if (dist <= e.range + p.r) hurtPlayer(baseDmg);
+    } else {
+      e.attackTimer = e.weaponType === 'staff' ? 1.05 : 0.58;
+      const ang = Math.atan2(p.y - e.y, p.x - e.x) + rand(-0.045, 0.045);
+      const speed = e.weaponType === 'staff' ? 330 : 545;
+      G.enemyShots.push({ x: e.x + Math.cos(ang) * 20, y: e.y - 6 + Math.sin(ang) * 20,
+        vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed,
+        dmg: baseDmg, ttl: 1.4, kind: 'pvp', r: e.weaponType === 'staff' ? 9 : 6 });
+    }
+    if (G.state !== 'playing') return;
+  }
+  // Kỹ năng lớp của đối thủ theo chu kỳ.
+  e.skillTimer -= dt;
+  if (e.skillTimer <= 0) {
+    e.skillTimer = rand(6, 9);
+    const loadout = (e.snapshot && e.snapshot.skill_loadout) || [];
+    const skillId = loadout[Math.floor(Math.random() * loadout.length)];
+    const skill = skillId ? skillById(skillId) : null;
+    addFloater(e.x, e.y - 52, (skill ? skill.icon + ' ' + skill.name : 'Kỹ năng!'), '#ffb3ae', 15);
+    if (e.weaponType === 'sword') {
+      G.effects.push({ kind: 'slash', x: e.x, y: e.y, angle: e.angle, arc: Math.PI,
+        r: 150, ttl: 0.3, maxTtl: 0.3, color: '#e0524d' });
+      if (dist <= 160) hurtPlayer(e.damage * 1.7);
+    } else if (e.weaponType === 'staff') {
+      G.effects.push({ kind: 'blast', x: p.x, y: p.y, r: 105,
+        ttl: 0.4, maxTtl: 0.4, color: '#a855f7' });
+      hurtPlayer((e.magic + e.damage * 0.35) * 1.35);
+    } else {
+      for (let i = -2; i <= 2; i++) {
+        const ang = Math.atan2(p.y - e.y, p.x - e.x) + i * 0.14;
+        G.enemyShots.push({ x: e.x, y: e.y - 8, vx: Math.cos(ang) * 520,
+          vy: Math.sin(ang) * 520, dmg: e.damage * 0.85, ttl: 1.3, kind: 'pvp', r: 6 });
+      }
+    }
+    if (e.hp < e.maxHp * 0.35 && Math.random() < 0.6) {
+      const heal = Math.round(e.maxHp * 0.12);
+      e.hp = clamp(e.hp + heal, 0, e.maxHp);
+      addFloater(e.x, e.y - 66, '+' + heal + ' máu', '#a5e392', 13);
+    }
+  }
+}
+
+/* ---- Boss dùng chung (thế giới / bang hội) ---- */
+function spawnSharedBoss(boss, kind) {
+  const currentHp = Math.max(1, boss.current_hp || boss.max_hp);
+  spawnEnemy('boss', {
+    x: W / 2 + 170, y: H / 2, hp: currentHp, maxHp: boss.max_hp,
+    name: boss.boss_name, r: 56, speed: 46,
+    damage: kind === 'worldboss' ? 62 : 48, isSharedBoss: true,
+  });
+  G.sharedBoss = { kind, boss };
+  G.wave = 1;
+  showBanner((kind === 'worldboss' ? 'BOSS THẾ GIỚI — ' : 'BOSS BANG — ') +
+    String(boss.boss_name).toUpperCase(), true);
+  sfx.boss();
+}
+
 /* ---- Cập nhật logic ---- */
 const keys = new Set();
 let joystick = null; // {id, ox, oy, dx, dy}
@@ -2091,7 +3089,7 @@ function update(dt) {
       // Sang khu vực mới -> bắt đầu đợt quái của khu đó.
       const zoneNow = clamp(Math.floor(p.x / (W / 3)) + 1, 1, 3);
       if (zoneNow > G.hunt.zone && G.hunt.phase === 'gate') startHuntZone(zoneNow);
-    } else {
+    } else if (G.mode === 'defense') {
       // Không đi xuyên lâu đài
       const dC = Math.hypot(p.x - castle.x, p.y - castle.y);
       const minD = castle.r + p.r - 6;
@@ -2103,7 +3101,16 @@ function update(dt) {
   }
 
   /* Sinh quái / chuyển wave / khu vực săn boss */
-  if (G.mode === 'hunt') {
+  if (G.mode === 'arena') {
+    updateOpponent(dt);
+    if (G.state !== 'playing') return;
+  } else if (G.mode === 'worldboss' || G.mode === 'guildboss') {
+    // Boss dùng chung: hết giờ trận (5 phút) thì tự nộp sát thương.
+    if (G.time >= 300) {
+      gameOver(false, 'Hết thời gian đánh boss — nộp sát thương đã gây.');
+      return;
+    }
+  } else if (G.mode === 'hunt') {
     if (G.hunt.phase === 'packs' && !G.enemies.length) {
       if (G.hunt.packsLeft > 0) {
         spawnHuntPack();
@@ -2121,20 +3128,25 @@ function update(dt) {
       if (spawnEnemy(G.spawnQueue[0])) G.spawnQueue.shift();
       G.spawnTimer = G.spawnInterval;
     }
-  } else if (!G.enemies.length && G.state === 'playing') {
-    if (G.wave >= 10 && !G.wonShown) { victory(); return; }
+  } else if (!G.enemies.length && G.state === 'playing' &&
+             (G.mode === 'defense' || G.mode === 'tower')) {
+    if (G.mode === 'defense' && G.wave >= 10 && !G.wonShown) { victory(); return; }
     G.intermission -= dt;
     if (G.intermission <= 0) {
       const bonus = 10 + G.wave * 2;
       if (G.wave > 0) {
         p.gold += bonus; G.goldEarned += bonus;
         p.hp = clamp(p.hp + p.maxHp * 0.08, 0, p.maxHp);
-        addFloater(castle.x, castle.y - 78, 'Qua wave! +' + bonus + ' vàng', '#ffd94d', 16);
+        addFloater(p.x, p.y - 62,
+          (G.mode === 'tower' ? 'Qua tầng ' + G.wave + '! +' : 'Qua wave! +') + bonus + ' vàng',
+          '#ffd94d', 16);
       }
       startWave(G.wave + 1);
       G.intermission = 2.6;
     }
   }
+  updatePet(dt);
+  if (G.state !== 'playing') return;
 
   /* Tướng tự tấn công quái gần nhất theo loại vũ khí */
   let nearest = null, nd = p.range * p.range;
@@ -2273,7 +3285,7 @@ function update(dt) {
 
   /* Quái di chuyển / tấn công */
   for (const e of [...G.enemies]) {
-    if (e.dead) continue;
+    if (e.dead || e.type === 'opponent') continue;
     e.flash = Math.max(0, e.flash - dt);
     e.walkPhase += dt * (e.type === 'goblin' ? 13 : 8);
     if (e.slowTimer > 0) e.slowTimer -= dt;
@@ -2289,7 +3301,7 @@ function update(dt) {
     if (e.frozenTimer > 0) { e.frozenTimer -= dt; continue; }
     const dPlayer = Math.hypot(p.x - e.x, p.y - e.y);
     const dCastle = Math.hypot(castle.x - e.x, castle.y - e.y);
-    const chasePlayer = G.mode === 'hunt' || (e.type !== 'boss' && dPlayer < 150);
+    const chasePlayer = G.mode !== 'defense' || (e.type !== 'boss' && dPlayer < 150);
     e.attackTimer -= dt;
 
     if (e.type === 'spitter') {
@@ -2328,8 +3340,8 @@ function update(dt) {
       }
     }
 
-    if (e.type === 'boss' && G.mode === 'hunt') {
-      // Boss săn boss: lao thẳng vào tướng theo chu kỳ.
+    if (e.type === 'boss' && G.mode !== 'defense') {
+      // Boss săn boss/tháp/thế giới/bang: lao thẳng vào tướng theo chu kỳ.
       e.chargeTimer -= dt;
       if (e.chargeState === 'telegraph') {
         e.chargeStateTimer -= dt;
@@ -2468,7 +3480,7 @@ function update(dt) {
       hurtPlayer(s.dmg);
       burst(s.x, s.y, s.kind === 'poison' ? '#7ee08a' : '#e0524d', 8, 110);
       if (G.state !== 'playing') return;
-    } else if (G.mode !== 'hunt' && s.kind === 'poison' && dist2(s.x, s.y, castle.x, castle.y) <= (castle.r + s.r) * (castle.r + s.r)) {
+    } else if (G.mode === 'defense' && s.kind === 'poison' && dist2(s.x, s.y, castle.x, castle.y) <= (castle.r + s.r) * (castle.r + s.r)) {
       s.ttl = 0;
       hurtCastle(s.dmg);
       if (G.state !== 'playing') return;
@@ -2486,7 +3498,8 @@ function update(dt) {
       pk.vy += ((p.y - pk.y) / (d || 1)) * pull * dt * 4;
     } else { pk.vx *= 0.88; pk.vy *= 0.88; }
     pk.x += pk.vx * dt; pk.y += pk.vy * dt;
-    if (d < p.r + 14) {
+    const petDist = G.pet ? Math.hypot(G.pet.x - pk.x, G.pet.y - pk.y) : Infinity;
+    if (d < p.r + 14 || petDist < (G.pet ? G.pet.r + 12 : 0)) {
       pk.collected = true;
       if (pk.kind === 'xp') { gainXp(pk.value); sfx.pickup(); }
       else if (pk.kind === 'gems') {
@@ -2665,6 +3678,15 @@ function render() {
       ctx.fillStyle = '#dff6ff';
       ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(7, -2); ctx.lineTo(-7, -2); ctx.closePath(); ctx.fill();
       ctx.restore();
+    } else if (pk.kind === 'stones') {
+      ctx.save(); ctx.translate(pk.x, pk.y + bobY);
+      ctx.fillStyle = 'rgba(56,189,248,.35)'; ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath(); ctx.moveTo(-8, 6); ctx.lineTo(-3, -8); ctx.lineTo(5, -5);
+      ctx.lineTo(9, 5); ctx.lineTo(2, 10); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#dff6ff'; ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('⛏', 0, 1);
+      ctx.restore();
     } else if (pk.kind === 'potion') {
       ctx.save(); ctx.translate(pk.x, pk.y + bobY);
       ctx.fillStyle = 'rgba(224,82,77,.3)'; ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fill();
@@ -2708,9 +3730,22 @@ function render() {
     ctx.fillStyle = 'rgba(232,185,62,.07)'; ctx.fill();
   }
 
-  if (G.mode !== 'hunt') drawCastle(castle);
+  if (G.mode === 'defense') drawCastle(castle);
+  if (G.mode === 'arena') {
+    // Sân đấu trường: vòng tròn giữa sân.
+    ctx.beginPath(); ctx.ellipse(W / 2, H / 2, 330, 235, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(232,185,62,.55)'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.fillStyle = 'rgba(232,185,62,.05)'; ctx.fill();
+    ctx.fillStyle = 'rgba(255,233,168,.8)'; ctx.font = 'bold 15px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('⚔ ĐẤU TRƯỜNG ⚔', W / 2, 34);
+  }
   const sorted = [...G.enemies].sort((a, b) => a.y - b.y);
-  for (const e of sorted) drawEnemy(e);
+  for (const e of sorted) {
+    if (e.type === 'opponent') drawOpponent(e);
+    else drawEnemy(e);
+  }
+  drawPet();
   drawPlayer(p);
 
   /* Tên */
@@ -2820,7 +3855,11 @@ function render() {
     ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(String(G.bossRef.name || 'BOSS').toUpperCase() +
-      (G.mode === 'hunt' ? ' — KHU VỰC ' + G.hunt.zone + '/3' : ' — WAVE ' + G.wave), W / 2, 20);
+      (G.mode === 'hunt' ? ' — KHU VỰC ' + G.hunt.zone + '/3'
+        : G.mode === 'tower' ? ' — TẦNG ' + G.wave
+        : G.mode === 'worldboss' ? ' — BOSS THẾ GIỚI'
+        : G.mode === 'guildboss' ? ' — BOSS BANG'
+        : ' — WAVE ' + G.wave), W / 2, 20);
   }
 }
 function drawCastle(c) {
@@ -2891,10 +3930,274 @@ function drawTower(t) {
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText('★'.repeat(t.level), t.x, t.y + 30);
 }
+/* ---- Vẽ pet / thú cưỡi / cánh / đối thủ PvP ---- */
+function drawPet() {
+  const pet = G.pet;
+  if (!pet || !pet.info) return;
+  const info = pet.info;
+  const visual = info.visual || {};
+  const kind = visual.kind || '';
+  const bob = Math.abs(Math.sin(pet.walkPhase)) * 3;
+  const scale = 1 + info.evolution_stage * 0.22;
+  ellipse(pet.x, pet.y + 13 * scale, 15 * scale, 5.5 * scale, 'rgba(0,0,0,.3)');
+  ctx.save();
+  ctx.translate(pet.x, pet.y - bob);
+  ctx.scale(scale, scale);
+  if (Math.cos(pet.angle) < 0) ctx.scale(-1, 1);
+  const body = visual.body || '#8d99ae';
+  const accent = visual.accent || '#ffd94d';
+  if (kind === 'dragon' || kind === 'phoenix' || kind === 'bat' || kind === 'fairy') {
+    const flap = Math.sin(performance.now() / 150) * 6;
+    ctx.fillStyle = kind === 'fairy' ? 'rgba(255,227,240,.75)' : accent;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * 4, -6);
+      ctx.quadraticCurveTo(side * 24, -20 - flap, side * 27, -2);
+      ctx.quadraticCurveTo(side * 16, -4, side * 17, 6);
+      ctx.quadraticCurveTo(side * 9, 2, side * 4, 6);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  if (kind === 'slime') {
+    ellipse(0, 2, 15, 12 + Math.sin(performance.now() / 220) * 1.6, body);
+    ellipse(-4, -3, 6, 4, 'rgba(255,255,255,.45)');
+    circle(-4, 0, 2, '#1d1408'); circle(5, 0, 2, '#1d1408');
+    ctx.strokeStyle = accent; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 4, 5, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+  } else if (kind === 'golem') {
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.roundRect(-13, -12, 26, 24, 6); ctx.fill();
+    ctx.fillStyle = accent;
+    ctx.beginPath(); ctx.roundRect(-9, -22, 18, 13, 4); ctx.fill();
+    circle(-4, -16, 2.2, '#ffd94d'); circle(4, -16, 2.2, '#ffd94d');
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.roundRect(-20, -8, 8, 18, 4); ctx.fill();
+    ctx.beginPath(); ctx.roundRect(12, -8, 8, 18, 4); ctx.fill();
+    circle(0, 0, 4, '#7ee08a');
+  } else if (kind === 'fairy') {
+    circle(0, -8, 7, '#ffe3f0');
+    ctx.fillStyle = body;
+    ctx.beginPath(); ctx.moveTo(-7, 12); ctx.lineTo(0, -4); ctx.lineTo(7, 12); ctx.closePath(); ctx.fill();
+    circle(-2.5, -9, 1.4, '#1d1408'); circle(2.5, -9, 1.4, '#1d1408');
+    ctx.strokeStyle = '#ffd94d'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(8, 4); ctx.lineTo(14, -8); ctx.stroke();
+    circle(15, -10, 3, '#ffd94d');
+  } else {
+    // Bốn chân: sói / dơi / phượng / kỳ lân / rồng.
+    ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    const legSwing = Math.sin(pet.walkPhase) * 5;
+    ctx.beginPath(); ctx.moveTo(-8, 7); ctx.lineTo(-9 + legSwing, 14); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(8, 7); ctx.lineTo(9 - legSwing, 14); ctx.stroke();
+    ellipse(0, 0, 16, 10.5, body);
+    circle(15, -7, 8.5, body);
+    // Tai / sừng / mào theo loại.
+    ctx.fillStyle = accent;
+    if (kind === 'unicorn') {
+      ctx.beginPath(); ctx.moveTo(18, -14); ctx.lineTo(25, -27); ctx.lineTo(21, -12); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ec7fb0';
+      ctx.beginPath(); ctx.moveTo(8, -13); ctx.quadraticCurveTo(2, -2, 6, 8);
+      ctx.quadraticCurveTo(11, -2, 12, -12); ctx.closePath(); ctx.fill();
+    } else if (kind === 'dragon') {
+      for (const sx of [10, 18]) {
+        ctx.beginPath(); ctx.moveTo(sx, -13); ctx.lineTo(sx + 3, -23); ctx.lineTo(sx + 6, -12);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = accent;
+      ctx.beginPath(); ctx.moveTo(-15, -2); ctx.lineTo(-27, -8); ctx.lineTo(-24, 4);
+      ctx.lineTo(-15, 5); ctx.closePath(); ctx.fill();
+    } else if (kind === 'phoenix') {
+      ctx.fillStyle = '#ffd94d';
+      ctx.beginPath(); ctx.moveTo(22, -7); ctx.lineTo(31, -4); ctx.lineTo(22, -2); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#e8762d'; ctx.lineWidth = 3.4;
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath(); ctx.moveTo(-14, 2 + i * 3);
+        ctx.quadraticCurveTo(-26, 6 + i * 6, -30, 14 + i * 5); ctx.stroke();
+      }
+    } else {
+      ctx.beginPath(); ctx.moveTo(9, -13); ctx.lineTo(11, -22); ctx.lineTo(15, -14); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(17, -14); ctx.lineTo(21, -22); ctx.lineTo(23, -12); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = accent; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(-15, -3);
+      ctx.quadraticCurveTo(-25, -9 + Math.sin(performance.now() / 200) * 3, -27, -1); ctx.stroke();
+    }
+    circle(18, -8, 1.9, '#1d1408');
+    if (kind === 'wolf' || kind === 'bat' || kind === 'dragon') {
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.moveTo(20, -2); ctx.lineTo(22, 3); ctx.lineTo(24, -2); ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.restore();
+  // Tên + cấp pet.
+  ctx.font = 'bold 11px sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 3;
+  const label = info.icon + ' ' + info.name + ' Lv' + info.level;
+  ctx.strokeText(label, pet.x, pet.y - 30 * scale - bob);
+  ctx.fillStyle = info.rarity_color || '#fff';
+  ctx.fillText(label, pet.x, pet.y - 30 * scale - bob);
+}
+function drawMount(p) {
+  const mount = G.mount;
+  if (!mount) return;
+  const visual = mount.visual || {};
+  const kind = visual.kind || 'horse';
+  const gallop = p.moving ? Math.abs(Math.sin(p.walkPhase * 1.15)) * 4 : 0;
+  const dir = Math.cos(p.angle) < 0 ? -1 : 1;
+  ctx.save();
+  ctx.translate(p.x, p.y + 8 - gallop);
+  ctx.scale(dir, 1);
+  const body = visual.body || '#8a5a33';
+  const mane = visual.mane || '#5a3a1e';
+  if (kind === 'dragon') {
+    const flap = Math.sin(performance.now() / 170) * 7;
+    ctx.fillStyle = mane;
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * 6, -12);
+      ctx.quadraticCurveTo(side * 38, -34 - flap, side * 44, -10);
+      ctx.quadraticCurveTo(side * 26, -12, side * 28, 2);
+      ctx.quadraticCurveTo(side * 14, -4, side * 6, 2);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  // Chân
+  ctx.strokeStyle = body; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  const swing = p.moving ? Math.sin(p.walkPhase * 1.15) * 10 : 0;
+  ctx.beginPath(); ctx.moveTo(-16, 8); ctx.lineTo(-18 + swing, 22); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-8, 9); ctx.lineTo(-9 - swing, 22); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(14, 8); ctx.lineTo(16 - swing, 22); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(21, 7); ctx.lineTo(23 + swing, 21); ctx.stroke();
+  // Thân + cổ + đầu
+  ellipse(0, 0, 27, 14, body);
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  ctx.moveTo(16, -6); ctx.lineTo(30, -24); ctx.lineTo(40, -20); ctx.lineTo(28, 2);
+  ctx.closePath(); ctx.fill();
+  ellipse(37, -21, 11, 7, body);
+  // Bờm / sừng / tai
+  ctx.fillStyle = mane;
+  ctx.beginPath();
+  ctx.moveTo(15, -8); ctx.quadraticCurveTo(22, -28, 31, -27);
+  ctx.quadraticCurveTo(25, -16, 24, -4); ctx.closePath(); ctx.fill();
+  if (kind === 'unicorn') {
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath(); ctx.moveTo(42, -27); ctx.lineTo(52, -42); ctx.lineTo(46, -24); ctx.closePath(); ctx.fill();
+  } else if (kind === 'dragon') {
+    ctx.fillStyle = mane;
+    ctx.beginPath(); ctx.moveTo(30, -27); ctx.lineTo(34, -38); ctx.lineTo(38, -26); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = body; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(-25, -2);
+    ctx.quadraticCurveTo(-42, -8, -48, 4); ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.moveTo(30, -27); ctx.lineTo(33, -36); ctx.lineTo(37, -27); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = mane; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(-26, -6);
+    ctx.quadraticCurveTo(-36, 4, -33, 16); ctx.stroke();
+  }
+  circle(40, -22, 2, '#1d1408');
+  // Yên cương
+  ctx.fillStyle = '#7a4a21';
+  ctx.beginPath(); ctx.roundRect(-11, -15, 22, 9, 4); ctx.fill();
+  ctx.fillStyle = '#e8b93e'; ctx.fillRect(-11, -8, 22, 3);
+  ctx.restore();
+}
+function drawWing(p, bob) {
+  const wing = G.wing;
+  if (!wing) return;
+  const visual = wing.visual || {};
+  const flap = Math.sin(performance.now() / 165) * 7;
+  const scale = 1 + (wing.enhancement_level || 0) * 0.018;
+  ctx.save();
+  ctx.translate(p.x, p.y - 10 - bob);
+  ctx.scale(scale, scale);
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = visual.color || '#eef4fb';
+    ctx.beginPath();
+    ctx.moveTo(side * 6, 0);
+    ctx.quadraticCurveTo(side * 34, -34 - flap, side * 46, -16 - flap * 0.4);
+    ctx.quadraticCurveTo(side * 34, -12, side * 38, 2);
+    ctx.quadraticCurveTo(side * 26, -2, side * 27, 12);
+    ctx.quadraticCurveTo(side * 15, 6, side * 6, 12);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = visual.accent || '#ffd94d'; ctx.lineWidth = 2; ctx.stroke();
+    // Gân cánh
+    ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = 1.4;
+    for (let i = 1; i <= 3; i++) {
+      ctx.beginPath(); ctx.moveTo(side * 8, 2);
+      ctx.quadraticCurveTo(side * (18 + i * 6), -14 - flap * 0.5, side * (30 + i * 5), -8 + i * 5);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function drawOpponent(e) {
+  const bob = Math.abs(Math.sin(e.walkPhase)) * 3;
+  const skin = SKIN_VISUALS[e.snapshot.skin] || SKIN_VISUALS.skin_shadow;
+  ellipse(e.x, e.y + 17, 17, 6, 'rgba(0,0,0,.3)');
+  ctx.strokeStyle = 'rgba(224,82,77,.8)'; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.ellipse(e.x, e.y + 14, 24, 9, 0, 0, Math.PI * 2); ctx.stroke();
+  if (e.snapshot.selected_wing) {
+    const wingItem = { visual: { color: '#5b21b6', accent: '#c084fc' }, enhancement_level: 5 };
+    const savedWing = G.wing;
+    G.wing = wingItem;
+    drawWing(e, bob);
+    G.wing = savedWing;
+  }
+  ctx.strokeStyle = '#33383f'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  const legSwing = Math.sin(e.walkPhase) * 7;
+  ctx.beginPath(); ctx.moveTo(e.x - 5, e.y + 8); ctx.lineTo(e.x - 6 + legSwing, e.y + 17); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(e.x + 5, e.y + 8); ctx.lineTo(e.x + 6 - legSwing, e.y + 17); ctx.stroke();
+  ctx.fillStyle = skin.cape;
+  ctx.beginPath();
+  ctx.moveTo(e.x - 14, e.y + 15 - bob); ctx.lineTo(e.x, e.y - 14 - bob);
+  ctx.lineTo(e.x + 14, e.y + 15 - bob); ctx.closePath(); ctx.fill();
+  circle(e.x, e.y - 4 - bob, 12.5, e.flash > 0 ? '#fff' : skin.body);
+  ctx.fillStyle = skin.accent; ctx.fillRect(e.x - 8, e.y + 4 - bob, 16, 4);
+  circle(e.x, e.y - 19 - bob, 9.5, '#e8c39a');
+  ctx.fillStyle = '#3b3f4a';
+  ctx.beginPath(); ctx.arc(e.x, e.y - 20 - bob, 10, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+  ctx.save(); ctx.translate(e.x, e.y - 6 - bob); ctx.rotate(e.angle);
+  if (e.weaponType === 'sword') {
+    ctx.strokeStyle = '#5a4023'; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(15, 0); ctx.stroke();
+    ctx.fillStyle = '#ffb3ae';
+    ctx.beginPath(); ctx.moveTo(15, -2.6); ctx.lineTo(42, -1.2); ctx.lineTo(48, 0);
+    ctx.lineTo(42, 1.2); ctx.lineTo(15, 2.6); ctx.closePath(); ctx.fill();
+  } else if (e.weaponType === 'staff') {
+    ctx.strokeStyle = '#5a4023'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(4, 12); ctx.lineTo(22, -16); ctx.stroke();
+    circle(24, -19, 6, '#a855f7');
+    circle(22, -21, 2.2, '#e9d5ff');
+  } else {
+    ctx.strokeStyle = '#6b4a21'; ctx.lineWidth = 3.6;
+    ctx.beginPath(); ctx.arc(13, 0, 15, -1.2, 1.2); ctx.stroke();
+  }
+  ctx.restore();
+  if (e.snapshot.pet) {
+    ctx.font = '15px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(e.snapshot.pet.icon, e.x - 34, e.y + 18 - bob);
+  }
+  ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineWidth = 3.5;
+  const label = e.name + ' · ' + (CLASS_INFO[e.classId] ? CLASS_INFO[e.classId].name : '') +
+    ' Lv' + e.snapshot.level;
+  ctx.strokeText(label, e.x, e.y - 46 - bob);
+  ctx.fillStyle = '#ffb3ae'; ctx.fillText(label, e.x, e.y - 46 - bob);
+  hpBar(e.x, e.y - 38 - bob, 58, e.hp / e.maxHp, '#e0524d');
+}
+
 function drawPlayer(p) {
   const bob = p.moving ? Math.abs(Math.sin(p.walkPhase)) * 3.5 : Math.sin(performance.now() / 420) * 1.2;
   const skin = G.skinVisual || SKIN_VISUALS.skin_default;
   ellipse(p.x, p.y + 17, 17, 6, 'rgba(0,0,0,.3)');
+  // Cánh trang bị vỗ sau lưng; thú cưỡi tự xuất hiện dưới chân khi di chuyển
+  // (vẫn hiện mờ khi đứng yên để thấy đang cưỡi con gì).
+  drawWing(p, bob);
+  if (G.mount) {
+    if (!p.moving) ctx.globalAlpha = 0.92;
+    drawMount(p);
+    ctx.globalAlpha = 1;
+  }
   // Hào quang skin đặc biệt
   if (skin.ornament === 'aura' || skin.ornament === 'dragon') {
     const pulse = 30 + Math.sin(performance.now() / 260) * 4;
@@ -3428,7 +4731,33 @@ function updateHUD() {
   const p = G.player;
   setBar('hudHpFill', p.hp / p.maxHp);
   setHud('hudHpText', Math.ceil(p.hp) + ' / ' + Math.round(p.maxHp));
-  if (G.mode === 'hunt') {
+  if (G.mode === 'arena' && G.opponent) {
+    setHud('hudCastleLabel', 'Máu đối thủ');
+    setBar('hudCastleFill', G.opponent.hp / G.opponent.maxHp);
+    setHud('hudCastleText', Math.ceil(Math.max(0, G.opponent.hp)) + ' / ' + Math.round(G.opponent.maxHp));
+    setHud('hudWaveLabel', 'Đấu trường');
+    setHud('hudWave', '1v1');
+  } else if (G.mode === 'worldboss' || G.mode === 'guildboss') {
+    setHud('hudCastleLabel', G.mode === 'worldboss' ? 'Máu boss thế giới' : 'Máu boss bang');
+    if (G.bossRef) {
+      setBar('hudCastleFill', G.bossRef.hp / G.bossRef.maxHp);
+      setHud('hudCastleText', fmtNum(Math.ceil(Math.max(0, G.bossRef.hp))) + ' / ' + fmtNum(G.bossRef.maxHp));
+    }
+    setHud('hudWaveLabel', 'Sát thương đã gây');
+    setHud('hudWave', fmtNum(Math.round(G.damageDealt || 0)));
+  } else if (G.mode === 'tower') {
+    setHud('hudCastleLabel', G.bossRef ? 'Máu boss tháp' : 'Tầng tháp');
+    if (G.bossRef && !G.bossRef.dead) {
+      setBar('hudCastleFill', G.bossRef.hp / G.bossRef.maxHp);
+      setHud('hudCastleText', Math.ceil(G.bossRef.hp) + ' / ' + Math.round(G.bossRef.maxHp));
+    } else {
+      setBar('hudCastleFill', (G.wave % 5) / 5);
+      setHud('hudCastleText', 'Tầng ' + (G.wave || '—') + ' · boss ở tầng ' +
+        (Math.ceil(((G.wave || 1)) / 5) * 5));
+    }
+    setHud('hudWaveLabel', 'Tầng');
+    setHud('hudWave', G.wave ? String(G.wave) : '—');
+  } else if (G.mode === 'hunt') {
     setHud('hudCastleLabel', G.bossRef ? 'Máu boss' : 'Khu vực');
     if (G.bossRef && !G.bossRef.dead) {
       setBar('hudCastleFill', G.bossRef.hp / G.bossRef.maxHp);
@@ -3468,7 +4797,14 @@ function updateRunSummary() {
     'Vũ khí: <strong>' + WEAPON_INFO[G.weaponType || 'bow'].name + '</strong>' +
     (G.effect ? ' · Hiệu ứng <strong style="color:' + G.effect.color + '">' + G.effect.name + '</strong>' : '') +
     '<br>' + esc(G.map ? G.map.name : '') + ' · ' + esc(G.diff ? G.diff.name : '') +
-    (G.mode === 'hunt' ? ' · Săn Boss' : ' · Thủ thành');
+    (G.mode === 'hunt' ? ' · Săn Boss' : G.mode === 'tower' ? ' · Tháp vô tận'
+      : G.mode === 'arena' ? ' · Đấu trường PvP'
+      : G.mode === 'worldboss' ? ' · Boss thế giới'
+      : G.mode === 'guildboss' ? ' · Boss bang' : ' · Thủ thành') +
+    (G.pet ? '<br>Pet: ' + G.pet.info.icon + ' <strong>' + esc(G.pet.info.name) +
+      '</strong> Lv' + G.pet.info.level : '') +
+    (G.mount ? ' · Cưỡi: <strong>' + esc(G.mount.name) + '</strong>' : '') +
+    (G.wing ? ' · Cánh: <strong>' + esc(G.wing.display_name || G.wing.name) + '</strong>' : '');
   if (!G.wave && !(G.hunt && G.hunt.zone)) {
     box.innerHTML = weaponLine + '<br><span class="muted">Chưa bắt đầu ván nào.</span>';
     return;
@@ -3478,7 +4814,14 @@ function updateRunSummary() {
   box.innerHTML = weaponLine + '<br>' +
     (G.mode === 'hunt'
       ? 'Khu vực <strong>' + G.hunt.zone + '/3</strong> · Boss đã hạ <strong>' + G.bossKills + '</strong>'
-      : 'Wave <strong>' + G.wave + '</strong> · Boss <strong>' + G.bossKills + '</strong> · Tháp <strong>' + G.towers.length + '</strong>') +
+      : G.mode === 'tower'
+        ? 'Tầng <strong>' + G.wave + '</strong> · Boss tháp đã hạ <strong>' + G.bossKills + '</strong>'
+        : G.mode === 'arena'
+          ? 'Đối thủ <strong>' + esc(G.opponent ? G.opponent.name : '') + '</strong> · Sát thương <strong>' +
+            fmtNum(Math.round(G.damageDealt || 0)) + '</strong>'
+          : (G.mode === 'worldboss' || G.mode === 'guildboss')
+            ? 'Sát thương lên boss <strong>' + fmtNum(Math.round(G.damageDealt || 0)) + '</strong>'
+            : 'Wave <strong>' + G.wave + '</strong> · Boss <strong>' + G.bossKills + '</strong> · Tháp <strong>' + G.towers.length + '</strong>') +
     ' · Hạ <strong>' + G.kills + '</strong> quái<br>Vàng kiếm: <span class="gold-text">' +
     fmtNum(G.goldEarned) + '</span>' +
     (G.gemsCollected ? ' · Kim cương nhặt: <span class="gem-text">◆ ' + G.gemsCollected + '</span>' : '') +
@@ -3496,8 +4839,17 @@ function syncControls() {
   $('btnStartBar').textContent = s === 'menu' ? 'Bắt đầu' : 'Ván mới';
   $('btnPause').disabled = !(s === 'playing' || s === 'paused');
   $('btnPause').textContent = s === 'paused' ? 'Tiếp tục (P)' : 'Tạm dừng (P)';
-  $('btnBuild').disabled = s !== 'playing' || G.mode === 'hunt';
-  $('btnBuild').classList.toggle('hidden', G.mode === 'hunt');
+  $('btnBuild').disabled = s !== 'playing' || G.mode !== 'defense';
+  $('btnBuild').classList.toggle('hidden', G.mode !== 'defense');
+  const retreatBtn = $('btnRetreat');
+  if (retreatBtn) {
+    const canRetreat = ['tower', 'arena', 'worldboss', 'guildboss'].includes(G.mode);
+    retreatBtn.classList.toggle('hidden', !canRetreat);
+    retreatBtn.disabled = s !== 'playing';
+    retreatBtn.textContent = G.mode === 'tower' ? 'Rút lui / Nộp kết quả tháp'
+      : G.mode === 'arena' ? 'Bỏ cuộc (thua)'
+      : 'Rút lui / Nộp sát thương';
+  }
   $('btnRestart').disabled = s === 'menu';
 }
 function updateBuildUI() {
@@ -3508,11 +4860,17 @@ function updateBuildUI() {
     ? 'Chế độ xây: click chỗ trống để đặt tháp (' + towerCost() + ' vàng), click tháp có sẵn để nâng cấp. B/Esc để thoát.'
     : G.mode === 'hunt'
       ? 'Săn Boss: diệt quái gọi boss khu vực, hạ boss nhặt đồ rồi qua cổng phát sáng. Q dùng bình máu.'
-      : 'Mẹo: đứng gần quái để hút XP/vàng, nhưng đừng để quái vây lâu đài. Q dùng bình máu.';
+      : G.mode === 'tower'
+        ? 'Tháp vô tận: leo tầng càng cao càng khó, mỗi 5 tầng có boss. Rút lui để nộp kết quả nhận thưởng.'
+        : G.mode === 'arena'
+          ? 'Đấu trường 1v1: WASD né đòn, 1–4 kỹ năng lớp, Q bình máu. Hạ đối thủ để thắng điểm ELO!'
+          : (G.mode === 'worldboss' || G.mode === 'guildboss')
+            ? 'Đánh boss dùng chung: gây càng nhiều sát thương càng tốt, rút lui hoặc chết vẫn nộp được sát thương.'
+            : 'Mẹo: đứng gần quái để hút XP/vàng, nhưng đừng để quái vây lâu đài. Q dùng bình máu.';
   syncControls();
 }
 function setBuildMode(on) {
-  G.buildMode = !!on && G.state === 'playing' && G.mode !== 'hunt';
+  G.buildMode = !!on && G.state === 'playing' && G.mode === 'defense';
   updateBuildUI();
 }
 function usePotion() {
@@ -3564,6 +4922,17 @@ async function startRun() {
   if (G.mode === 'hunt') {
     startHuntZone(1);
     toast('Săn Boss tại ' + G.map.name + ' — diệt quái để gọi boss khu vực 1!');
+  } else if (G.mode === 'arena' && G.special && G.special.opponent) {
+    G.wave = 1;
+    spawnOpponent(G.special.opponent);
+    toast('Đấu trường: hạ ' + G.special.opponent.display_name + ' để thắng điểm ELO!');
+  } else if ((G.mode === 'worldboss' || G.mode === 'guildboss') && G.special && G.special.boss) {
+    spawnSharedBoss(G.special.boss, G.mode);
+    toast('Gây càng nhiều sát thương càng tốt — rút lui/chết vẫn nộp được!');
+  } else if (G.mode === 'tower') {
+    G.intermission = 2.6;
+    startWave(1);
+    toast('Tháp vô tận tầng 1 — leo càng cao thưởng càng lớn!');
   } else {
     G.intermission = 2.6;
     startWave(1);
@@ -3639,13 +5008,23 @@ function fillEndOverlay(title, subtitle) {
   $('endTitle').textContent = title;
   $('endSubtitle').textContent = subtitle;
   const stat = (num, name) => '<div class="stat-box"><span class="stat-num">' + esc(num) + '</span><span class="stat-name">' + esc(name) + '</span></div>';
-  $('endStats').innerHTML =
-    stat(fmtNum(G.score), 'Điểm') +
-    stat(G.mode === 'hunt' ? (G.hunt.zone + '/3') : G.wave, G.mode === 'hunt' ? 'Khu vực đạt' : 'Wave đạt') +
-    stat(fmtNum(G.kills), 'Quái đã hạ') +
-    stat(G.bossKills, 'Boss đã hạ') + stat(fmtNum(G.goldEarned), 'Vàng kiếm') +
-    stat(G.mode === 'hunt' ? ('◆ ' + G.gemsCollected) : G.towersBuilt, G.mode === 'hunt' ? 'Kim cương nhặt' : 'Tháp đã xây') +
-    stat(fmtTime(G.time), 'Thời gian') + stat(G.player.level, 'Cấp tướng');
+  $('endStats').innerHTML = G.mode === 'arena'
+    ? stat(G.arenaResult && G.arenaResult.won ? 'THẮNG' : 'THUA', 'Kết quả') +
+      stat(fmtNum(Math.round(G.damageDealt || 0)), 'Sát thương gây') +
+      stat(Math.round(clamp(G.player.hp / G.player.maxHp, 0, 1) * 100) + '%', 'Máu còn lại') +
+      stat(fmtTime(G.time), 'Thời gian') + stat(G.player.level, 'Cấp tướng')
+    : (G.mode === 'worldboss' || G.mode === 'guildboss')
+      ? stat(fmtNum(Math.round(G.damageDealt || 0)), 'Sát thương lên boss') +
+        stat(G.bossKills, 'Boss đã hạ') + stat(fmtNum(G.kills), 'Quái đã hạ') +
+        stat(fmtTime(G.time), 'Thời gian') + stat(G.player.level, 'Cấp tướng')
+      : stat(fmtNum(G.score), 'Điểm') +
+        stat(G.mode === 'hunt' ? (G.hunt.zone + '/3') : G.wave,
+          G.mode === 'hunt' ? 'Khu vực đạt' : G.mode === 'tower' ? 'Tầng đạt' : 'Wave đạt') +
+        stat(fmtNum(G.kills), 'Quái đã hạ') +
+        stat(G.bossKills, 'Boss đã hạ') + stat(fmtNum(G.goldEarned), 'Vàng kiếm') +
+        stat(G.mode === 'hunt' ? ('◆ ' + G.gemsCollected) : G.towersBuilt,
+          G.mode === 'hunt' ? 'Kim cương nhặt' : G.mode === 'tower' ? 'Boss tháp đã hạ' : 'Tháp đã xây') +
+        stat(fmtTime(G.time), 'Thời gian') + stat(G.player.level, 'Cấp tướng');
   $('endLoot').innerHTML = G.lootCollected.length
     ? G.lootCollected.map((name) => '<span class="loot-item rarity-border-epic">' + esc(name) + ' (đã nhặt)</span>').join('')
     : '';
@@ -3682,17 +5061,117 @@ function gameOver(won, subtitle) {
   $('endRewards').textContent = currentUser ? 'Đang lưu kết quả…' : 'Bạn chơi với tư cách khách nên kết quả không được lưu.';
   fillEndOverlay(
     G.mode === 'hunt' ? (G.won ? 'Phá đảo săn boss!' : 'Săn boss thất bại')
+      : G.mode === 'tower' ? 'Tháp vô tận — tầng ' + G.wave
+      : G.mode === 'arena' ? (G.arenaResult && G.arenaResult.won ? 'Thắng đấu trường!' : 'Thua đấu trường')
+      : G.mode === 'worldboss' ? 'Boss thế giới'
+      : G.mode === 'guildboss' ? 'Boss bang hội'
       : (G.won ? 'Endless kết thúc' : 'Thất thủ'),
     subtitle);
-  if (currentUser) submitRunOnce();
+  if (currentUser) {
+    if (G.mode === 'tower') submitTowerOnce();
+    else if (G.mode === 'arena') submitArenaOnce();
+    else if (G.mode === 'worldboss' || G.mode === 'guildboss') submitSharedBossOnce();
+    else submitRunOnce();
+  }
+  // Trận đặc biệt chỉ chơi 1 lần; ván mới quay về chế độ đã chọn ở màn Chơi.
+  specialRun = null;
+}
+function retreatRun() {
+  if (G.state !== 'playing') return;
+  if (G.mode === 'tower') {
+    gameOver(false, 'Bạn rút lui ở tầng ' + G.wave + ' để nhận thưởng tháp.');
+  } else if (G.mode === 'arena') {
+    G.arenaResult = { won: false };
+    gameOver(false, 'Bạn bỏ cuộc trong đấu trường.');
+  } else if (G.mode === 'worldboss' || G.mode === 'guildboss') {
+    gameOver(false, 'Bạn rút lui và nộp sát thương đã gây lên boss.');
+  }
+}
+function idempotencyKey() {
+  return (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID()
+    : 'ks-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+}
+async function submitTowerOnce() {
+  if (G.submitted || !currentUser) return;
+  G.submitted = true;
+  try {
+    const data = await api('/api/tower/submit', { method: 'POST', body: {
+      idempotency_key: idempotencyKey(), floor: G.wave, kills: G.kills,
+      duration_seconds: Math.round(G.time), score: Math.round(G.score),
+    } });
+    if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+    const r = data.rewards || {};
+    $('endRewards').textContent = 'Thưởng tháp tầng ' + data.floor + ': +' + fmtNum(r.gold) +
+      ' vàng · +' + fmtNum(r.xp) + ' XP' + (r.gems ? ' · +◆ ' + r.gems : '') +
+      (r.stones ? ' · +⛏ ' + r.stones + ' đá' : '') + (r.eggs ? ' · +🥚 trứng pet' : '') +
+      (data.is_record ? ' · 🎉 KỶ LỤC MỚI!' : ' · Kỷ lục: tầng ' + data.tower.best_floor) +
+      (data.pet && data.pet.levels_gained ? ' · Pet lên cấp ' + data.pet.level : '');
+    toast('Đã nộp kết quả tháp!', 'success');
+  } catch (e) {
+    G.submitted = false;
+    $('endRewards').textContent = 'Chưa nộp được kết quả tháp: ' + e.message;
+    toast(e.message, 'error');
+  }
+}
+async function submitArenaOnce() {
+  if (G.submitted || !currentUser || !G.special || !G.special.opponent) return;
+  G.submitted = true;
+  const won = !!(G.arenaResult && G.arenaResult.won);
+  try {
+    const data = await api('/api/arena/submit', { method: 'POST', body: {
+      idempotency_key: idempotencyKey(),
+      opponent_id: G.special.opponent.user_id, won,
+      duration_seconds: Math.max(3, Math.round(G.time)),
+      hp_remaining_pct: Math.round(clamp(G.player.hp / G.player.maxHp, 0, 1) * 100),
+      damage_dealt: Math.round(G.damageDealt || 0),
+    } });
+    if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+    const r = data.rewards || {};
+    $('endRewards').textContent = (won ? 'Thắng! ' : 'Thua. ') +
+      'Điểm đấu trường ' + fmtNum(data.rating_before) + ' → ' + fmtNum(data.rating_after) +
+      ' (' + (data.rating_change >= 0 ? '+' : '') + data.rating_change + ')' +
+      ' · Thưởng +' + fmtNum(r.gold) + ' vàng' + (r.gems ? ', +◆ ' + r.gems : '') +
+      (r.stones ? ', +⛏ ' + r.stones + ' đá' : '') +
+      ' · Lượt còn hôm nay: ' + data.matches_left;
+    toast(won ? 'Thắng đấu trường!' : 'Thua đấu trường, cố lên!', won ? 'success' : 'error');
+  } catch (e) {
+    G.submitted = false;
+    $('endRewards').textContent = 'Chưa nộp được kết quả đấu trường: ' + e.message;
+    toast(e.message, 'error');
+  }
+}
+async function submitSharedBossOnce() {
+  if (G.submitted || !currentUser) return;
+  G.submitted = true;
+  const isWorld = G.mode === 'worldboss';
+  try {
+    const data = await api(isWorld ? '/api/world-boss/damage' : '/api/guilds/boss/damage',
+      { method: 'POST', body: {
+        idempotency_key: idempotencyKey(),
+        damage: Math.max(1, Math.round(G.damageDealt || 0)),
+        duration_seconds: Math.max(3, Math.round(G.time)),
+        hp_remaining_pct: Math.round(clamp(G.player.hp / G.player.maxHp, 0, 1) * 100),
+      } });
+    if (data.profile) { currentUser.profile = data.profile; renderAuthArea(); }
+    const boss = data.boss || {};
+    $('endRewards').textContent = 'Đã nộp ' + fmtNum(data.damage_applied) +
+      ' sát thương lên ' + (boss.boss_name || 'boss') + '. Máu boss còn ' +
+      fmtNum(boss.current_hp) + '/' + fmtNum(boss.max_hp) +
+      (data.defeated ? ' — BOSS ĐÃ BỊ HẠ! Vào tab ' + (isWorld ? 'Sự kiện' : 'Bang hội') +
+        ' nhận thưởng.' : ' — chờ cả server/bang hạ boss rồi nhận thưởng theo đóng góp.');
+    toast('Đã nộp sát thương boss!', 'success');
+  } catch (e) {
+    G.submitted = false;
+    $('endRewards').textContent = 'Chưa nộp được sát thương: ' + e.message;
+    toast(e.message, 'error');
+  }
 }
 async function submitRunOnce() {
   if (G.submitted || !currentUser || !G.wave) return;
   G.submitted = true;
   computeScore();
   const payload = {
-    idempotency_key: (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID()
-      : 'ks-' + Date.now() + '-' + Math.random().toString(16).slice(2)),
+    idempotency_key: idempotencyKey(),
     score: Math.round(G.score),
     wave: Math.max(1, G.wave),
     kills: G.kills,
@@ -3717,6 +5196,11 @@ async function submitRunOnce() {
       (r.gems ? ' · +◆ ' + fmtNum(r.gems) + ' kim cương' : '') +
       (r.stones ? ' · +⛏ ' + fmtNum(r.stones) + ' đá cường hóa' : '') +
       (ach.length ? ' · Mở khóa thành tựu: ' + ach.join(', ') : '') +
+      (r.pet ? ' · Pet +' + fmtNum(r.pet.xp_gained) + ' XP' +
+        (r.pet.levels_gained ? ' — LÊN CẤP ' + r.pet.level + (r.pet.evolved ? ' + TIẾN HÓA!' : '') : '') : '') +
+      (r.event && (r.event.bonus_stones || r.event.bonus_gems)
+        ? ' · 🎉 ' + r.event.name + ': thưởng thêm +' + fmtNum(r.event.bonus_stones) +
+          ' đá, +◆ ' + fmtNum(r.event.bonus_gems) : '') +
       (data.duplicate ? ' (kết quả đã được ghi nhận trước đó)' : '');
     const loot = r.loot || [];
     if (loot.length) {
@@ -3725,6 +5209,8 @@ async function submitRunOnce() {
           const label = entry.kind === 'gold' ? '+' + fmtNum(entry.amount) + ' vàng'
             : entry.kind === 'gems' ? '+◆ ' + fmtNum(entry.amount) + ' kim cương'
             : entry.kind === 'stones' ? '+⛏ ' + fmtNum(entry.amount) + ' đá cường hóa'
+            : entry.kind === 'egg' ? '🥚 Trứng pet bí ẩn x' + fmtNum(entry.amount)
+            : entry.kind === 'wing' ? '🪽 Cánh: ' + entry.name + ' · ' + (entry.rarity_label || '')
             : entry.name + (entry.rarity_label ? ' · ' + entry.rarity_label : '') +
               (entry.weapon_type ? ' (' + WEAPON_INFO[entry.weapon_type].name + ')' : '');
           return '<span class="loot-item rarity-border-' + esc(entry.rarity || 'common') + '">' +
@@ -3842,7 +5328,7 @@ window.addEventListener('keydown', (ev) => {
   }
   if (key === 'p') togglePause();
   else if ((key === 'q' || key === 'e') && G.state === 'playing') usePotion();
-  else if (key === 'b' && G.state === 'playing' && G.mode !== 'hunt') setBuildMode(!G.buildMode);
+  else if (key === 'b' && G.state === 'playing' && G.mode === 'defense') setBuildMode(!G.buildMode);
   else if (key === 'escape') {
     if (G.buildMode) setBuildMode(false);
     else if (!$('authModal').classList.contains('hidden')) closeAuth();
@@ -3905,6 +5391,7 @@ function bindUI() {
   $('btnRestartPaused').onclick = startRun;
   $('btnBuild').onclick = () => { ensureAudio(); setBuildMode(!G.buildMode); };
   $('btnPotion').onclick = () => { ensureAudio(); usePotion(); };
+  $('btnRetreat').onclick = () => { ensureAudio(); retreatRun(); };
   document.querySelectorAll('#modeTabs [data-mode]').forEach((b) => {
     b.onclick = () => { selection.mode = b.dataset.mode; saveSelection(); renderSelection(); };
   });
@@ -3935,7 +5422,12 @@ function bindUI() {
   };
   $('btnPlayAgain').onclick = startRun;
   $('btnEndClose').onclick = async () => {
-    if (currentUser && !G.submitted && G.wave) await submitRunOnce();
+    if (currentUser && !G.submitted && G.wave) {
+      if (G.mode === 'tower') await submitTowerOnce();
+      else if (G.mode === 'arena') await submitArenaOnce();
+      else if (G.mode === 'worldboss' || G.mode === 'guildboss') await submitSharedBossOnce();
+      else await submitRunOnce();
+    }
     $('endOverlay').classList.add('hidden');
     syncControls();
   };

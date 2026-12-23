@@ -118,6 +118,66 @@ hình quản trị (admin).
 | 55 | ⌛ Ngưng Đọng Thời Gian | Chủ động | 24s | Đóng băng toàn bộ quái trên sân trong vài giây. |
 | 60 | 🌌 Tận Thế Ma Thuật | Chiêu cuối | 45s | Chiêu cuối: mưa thiên thạch khắp sân kèm vụ nổ phép cực lớn quanh người. |
 
+## Ba gói mở rộng: Pet/Cưỡi/Cánh · PvP/Bang hội · Boss thế giới/Sự kiện/Tháp
+
+### Gói 1 — Pet + Thú cưỡi + Cánh (tab "Pet · Cưỡi · Cánh")
+- **8 pet** đủ 4 phẩm chất (Sói con, Slime xanh, Tiên hoa, Golem đá, Dơi quỷ,
+  Phượng hoàng nhỏ, Kỳ lân con, Rồng con hoàng kim). Pet đi theo trong cả thủ
+  thành/săn boss/tháp/PvP/boss chung, tự đánh phụ bằng kỹ năng riêng (rồng phun
+  lửa AoE + thiêu đốt, sói cắn chí mạng, tiên hồi máu theo thời gian, golem
+  đấm đất + tăng giáp, dơi hút máu, phượng hoàng hồi sinh phụ 1 lần/ván, kỳ lân
+  đánh lan + tăng vàng, slime làm chậm) và tự chạy nhặt vàng/XP/đồ rơi gần nó.
+- **Nuôi pet cấp 1–30**: XP pet do server cộng khi nộp kết quả ván/tháp/PvP/boss;
+  **tiến hóa ở cấp 10/20/30** (to hơn, đổi hào quang, chỉ số tăng rõ).
+- **Ấp trứng**: trứng rơi từ boss săn boss + mua 80 kim cương trong tab pet/shop;
+  server quay phẩm chất (xanh lá 55% / xanh lam 28% / tím 13% / vàng 4%),
+  pet trùng chuyển thành mảnh + XP.
+- **4 thú cưỡi** (Ngựa chiến, Sói tuyết, Kỳ lân ánh sáng, Rồng bay hoàng kim):
+  tăng tốc độ + chỉ số phụ, mua bằng vàng/kim cương, **tự xuất hiện khi di
+  chuyển** (không cần phím Shift).
+- **4 cánh** đủ phẩm chất (lông vũ/băng pha lê/hư không/rồng hoàng kim): cộng
+  dame/giáp/máu/tốc độ/phép, mua hoặc rơi khi thắng săn boss, **đập +15 bằng đá**
+  dùng chung luật đập đồ (mỗi đá quay 1–10%, từ +5 khó hơn, xịt tụt 1 cấp),
+  vẽ vỗ cánh sau lưng nhân vật.
+- Chỉ số pet/thú cưỡi/cánh cộng thật vào `final_stats` server tính.
+
+### Gói 2 — Đấu trường PvP + Bang hội (tab "Đấu trường", "Bang hội")
+- **PvP 1v1** với bản sao AI dùng lớp/chỉ số/đồ/skill/pet/cưỡi/cánh thật của
+  người chơi khác (gồm demo players nên luôn có đối thủ). Đối thủ gợi ý theo
+  điểm đấu trường gần nhất; AI tự di chuyển giữ tầm/lướt né, tấn công theo loại
+  vũ khí, dùng kỹ năng lớp và hồi máu khi yếu. Người chơi WASD + skill 1–4 + Q
+  bình máu. Thắng/thua cộng/trừ **điểm ELO** (cả hai phía), thưởng
+  vàng/kim cương/đá do server tính, **tối đa 10 trận/ngày**, bảng xếp hạng đấu
+  trường riêng, idempotency + trần sát thương chống nộp số ảo.
+- **Bang hội**: tạo bang 5.000 vàng (tên/tag/mô tả, bang mở vào thẳng hoặc bang
+  kín xin vào chờ bang chủ/phó bang duyệt), rời bang, bang chủ đuổi thành
+  viên/bổ nhiệm phó bang/giải tán. **Chat bang** lưu DB, frontend polling 5 giây,
+  giới hạn 300 ký tự + rate limit. **Cống hiến** vàng (100 = 1 điểm) / kim cương
+  (1 = 2 điểm) tăng cấp bang (tối đa 10); **buff bang** +1% dame/máu và +0,5%
+  tốc mỗi cấp bang, cộng thật vào final stats của mọi thành viên.
+- **Boss bang mỗi ngày** (theo ngày giờ VN): máu dùng chung trong DB theo cấp
+  bang + số thành viên, mỗi thành viên 3 lượt vào trận đánh nộp sát thương cộng
+  dồn, hạ boss nhận thưởng theo tỉ lệ đóng góp, bảng đóng góp trong tab bang.
+- Bảng xếp hạng bang theo cấp/điểm cống hiến.
+
+### Gói 3 — Boss thế giới + Sự kiện + Tháp vô tận (tab "Sự kiện", chế độ "Tháp vô tận")
+- **Boss thế giới theo lịch giờ VN: 9h, 13h, 19h, 21h**, mỗi đợt 30 phút
+  (hiển thị đếm ngược đợt kế + kết quả đợt trước). Máu dùng chung toàn server
+  trong DB theo đợt; vào trận đánh boss khổng lồ (vòng đạn/gọi quái/lao tới),
+  nộp sát thương cộng dồn, bảng sát thương polling 8 giây. Hạ boss (hoặc hết giờ)
+  nhận thưởng **theo hạng sát thương**: vàng/kim cương/đá/trứng pet, hạng cao
+  nhận cánh (hạng 1 cánh rồng hoàng kim); mỗi đợt nhận 1 lần/người.
+  **Admin mở đợt thủ công** qua `POST /api/admin/world-boss/start` (nút trong tab
+  Sự kiện khi đăng nhập admin) để demo ngoài lịch giờ.
+- **Sự kiện tuần "Tuần lễ Săn Boss"**: săn boss x2 đá + x2 kim cương từ đồ rơi
+  (áp dụng thật ở server khi nộp run), banner sự kiện ở tab Sự kiện.
+- **Điểm danh 7 ngày**: quà tăng dần vàng/kim cương/đá, ngày 7 thêm trứng pet;
+  mỗi ngày nhận 1 lần (theo ngày giờ VN).
+- **Tháp vô tận**: chế độ leo tầng dùng lại engine trận, quái mạnh dần theo
+  tầng, **mỗi 5 tầng có boss**, chết hoặc bấm "Rút lui" nộp kết quả; thưởng
+  vàng/XP/kim cương/đá theo tầng (tầng 15+ thêm trứng), kỷ lục tầng lưu profile,
+  bảng xếp hạng tháp riêng, idempotency + validate tầng/thời gian/kills.
+
 ## Kiến trúc
 
 ```
@@ -172,6 +232,17 @@ Dockerfile / render.yaml / docker-compose.yml
 | `announcements` | id, title, body, active, created_at |
 | `game_config` | id (=1), `config` **JSONB**, updated_at |
 | `audit_logs` | id, admin_id (FK, SET NULL khi xóa), admin_username, action, target_type, target_id, `details` **JSONB**, created_at |
+| `guilds` | id, name (unique), tag (unique), description, leader_id, is_open, level, points, created_at |
+| `guild_members` | id, guild_id (FK), user_id (FK unique — 1 bang/người), role (`leader`/`deputy`/`member`), contribution, joined_at |
+| `guild_join_requests` | id, guild_id + user_id (unique), created_at |
+| `guild_chat` | id, guild_id (FK), user_id, username, display_name, message (≤300), created_at |
+| `guild_boss_states` | id, guild_id + boss_date (unique, ngày VN), boss_name, max_hp, damage_total, defeated, `contributions` **JSONB** |
+| `world_boss_events` | id, slot_key (unique, vd `2026-12-23T19` hoặc `manual-<ts>`), boss_name, max_hp, damage_total, defeated, manual, starts_at, ends_at |
+| `world_boss_damage` | id, event_id + user_id (unique), username, display_name, damage, attempts, claimed |
+| `arena_matches` | id, user_id + idempotency_key (unique), opponent_id, won, rating_before/after, `result` **JSONB** |
+
+Bảng mới được `create_all` tự tạo khi khởi động (không Alembic), nằm trong
+schema `kingdom` khi dùng chung PostgreSQL như các bảng cũ.
 
 `save_data` chứa: `upgrades` (vitality/power/fortune/swiftness),
 `owned_skins`, `selected_skin`, `achievements`, trạng thái daily/quest
@@ -181,7 +252,12 @@ Dockerfile / render.yaml / docker-compose.yml
 (weapon/armor/charm), `map_progress`, `character_class`
 (fighter/archer/mage/null), `stat_allocation`, `skill_loadout` (tối đa 4
 kỹ năng chủ động), `enhancement_stones`, `enhancements` (item_id → cấp
-đập +0..15). Mọi khóa mới đều nằm trong JSONB nên
+đập +0..15) và khóa 3 gói mở rộng: `pets` (pet_id → level/xp/shards),
+`selected_pet`, `pet_eggs`, `owned_mounts`, `selected_mount`, `owned_wings`,
+`selected_wing`, `wing_enhancements`, `arena` (rating/wins/losses/lượt ngày),
+`guild_buff` (snapshot buff bang đồng bộ khi thao tác bang), `tower`
+(best_floor/total_runs/khóa idempotency), `checkin` (ngày điểm danh).
+Mọi khóa mới đều nằm trong JSONB nên
 **không cần migration**: profile cũ thiếu khóa sẽ được `ensure_save_data`
 bổ sung mặc định và chuẩn hóa (lọc id lạ, số âm) khi đọc.
 
@@ -223,6 +299,31 @@ Mọi API trả JSON; lỗi dạng `{"detail": "..."}`. API cần đăng nhập 
 | POST | `/api/quests/{quest_id}/claim` | nhận thưởng nhiệm vụ (`daily_kills` 100, `daily_wave` 5, `daily_towers` 3) |
 | GET | `/api/config` | `{config:{difficulty,monster_hp,monster_damage,gold_reward,xp_reward,tower_cost,boss_every}}` |
 | GET | `/api/announcements` | thông báo đang active |
+| GET | `/api/companions` | `{companions:{pets,selected_pet,pet_eggs,egg_price_gems,mounts,wings,companion_stats,...},profile}` |
+| POST | `/api/companions/pet/select` | `{item_id\|null}` chọn pet ra trận / cho nghỉ |
+| POST | `/api/companions/egg/hatch` | `{count:1..10}` ấp trứng, server quay phẩm chất; trùng → mảnh + XP |
+| POST | `/api/companions/mount/select` | `{item_id\|null}` chọn thú cưỡi (mua qua `/api/shop/purchase`) |
+| POST | `/api/companions/wing/select` | `{item_id\|null}` đeo/tháo cánh (đập cánh qua `/api/inventory/enhance` với item_id cánh) |
+| GET | `/api/arena` | `{arena:{rating,wins,losses,matches_left},opponents:[bản sao AI],leaderboard}` |
+| POST | `/api/arena/submit` | `{idempotency_key,opponent_id,won,duration_seconds,hp_remaining_pct,damage_dealt}` → ELO + thưởng, tối đa 10 trận/ngày |
+| GET | `/api/guilds` | `{guilds,my_guild,join_requests,pending_guild_ids,create_cost_gold}` |
+| POST | `/api/guilds` | tạo bang `{name,tag,description,is_open}` tốn 5.000 vàng |
+| POST | `/api/guilds/{id}/join` | vào thẳng (bang mở) hoặc gửi đơn (bang kín) |
+| POST | `/api/guilds/requests/approve` · `/reject` | bang chủ/phó bang duyệt đơn `{user_id}` |
+| POST | `/api/guilds/leave` · `/kick` · `/role` | rời bang / bang chủ đuổi / bổ nhiệm phó bang |
+| DELETE | `/api/guilds/mine` | bang chủ giải tán bang |
+| GET/POST | `/api/guilds/chat` | đọc 50 tin gần nhất / gửi tin (≤300 ký tự, rate limit) |
+| POST | `/api/guilds/contribute` | `{currency:gold\|gems,amount}` cống hiến tăng cấp/buff bang |
+| GET | `/api/guilds/boss` | boss bang hôm nay + bảng đóng góp + lượt còn |
+| POST | `/api/guilds/boss/damage` | `{idempotency_key,damage,duration_seconds}` nộp sát thương (3 lượt/ngày) |
+| POST | `/api/guilds/boss/claim` | nhận thưởng boss bang theo đóng góp (1 lần/ngày) |
+| GET | `/api/world-boss` | `{active,previous,schedule:{hours_vn,next_*},event}` — khách xem được |
+| POST | `/api/world-boss/damage` | nộp sát thương boss thế giới đợt đang diễn ra |
+| POST | `/api/world-boss/claim` | nhận thưởng theo hạng sát thương (1 lần/đợt) |
+| GET | `/api/events` | `{event:Tuần lễ Săn Boss,checkin:{day,next_day,can_claim,rewards[7]}}` |
+| POST | `/api/events/checkin` | điểm danh nhận quà ngày (1 lần/ngày VN) |
+| GET | `/api/tower` | `{tower:{best_floor,total_runs},leaderboard}` |
+| POST | `/api/tower/submit` | `{idempotency_key,floor,kills,duration_seconds,score}` nộp kết quả tháp |
 
 ### Admin (role `admin`, không phải admin → 403)
 
@@ -239,6 +340,7 @@ Mọi API trả JSON; lỗi dạng `{"detail": "..."}`. API cần đăng nhập 
 | GET/PUT | `/api/admin/config` | xem / cập nhật cấu hình (validate khoảng) |
 | GET/POST/PATCH/DELETE | `/api/admin/announcements[/{id}]` | CRUD thông báo |
 | GET | `/api/admin/audit?limit=50` | nhật ký thao tác admin |
+| POST | `/api/admin/world-boss/start` | `{boss_name,max_hp,duration_minutes}` mở đợt boss thế giới thủ công (demo ngoài lịch 9/13/19/21h VN), ghi audit |
 
 Admin không thể tự khóa/hạ quyền/xóa chính mình, cũng không thể
 khóa/hạ quyền/xóa admin cuối cùng. Mọi thao tác ghi của admin đều ghi
