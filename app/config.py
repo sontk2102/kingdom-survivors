@@ -1,5 +1,6 @@
 """Cấu hình ứng dụng đọc từ biến môi trường."""
 import os
+import re
 
 
 def normalize_database_url(url: str) -> str:
@@ -20,6 +21,23 @@ def normalize_database_url(url: str) -> str:
 DATABASE_URL = normalize_database_url(
     os.environ.get("DATABASE_URL", "sqlite:///./kingdom_survivors.db")
 )
+
+
+def validate_db_schema(schema: str) -> str:
+    """Validate tên PostgreSQL schema để dùng an toàn trong DDL/search_path."""
+    schema = schema.strip()
+    if schema and not re.fullmatch(r"[a-z_][a-z0-9_]*", schema):
+        raise ValueError(
+            "DB_SCHEMA chỉ được chứa chữ thường, số và dấu gạch dưới, "
+            "không bắt đầu bằng số"
+        )
+    return schema
+
+
+# Khi dùng chung một PostgreSQL với app khác, đặt DB_SCHEMA=kingdom để
+# toàn bộ bảng của game nằm trong schema riêng, tránh trùng bảng users.
+# Để trống khi database chỉ dành cho Kingdom Survivors (schema public).
+DB_SCHEMA = validate_db_schema(os.environ.get("DB_SCHEMA", ""))
 
 # Render Blueprint tự sinh JWT_SECRET (generateValue). Giá trị mặc định
 # dưới đây chỉ dùng cho local dev — KHÔNG dùng ở production.

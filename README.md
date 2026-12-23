@@ -146,14 +146,18 @@ Test dùng SQLite tạm (tự tạo), không đụng database thật.
 ## Deploy lên Render (free)
 
 Repo có sẵn `render.yaml` (Blueprint): web service Docker free ở region
-Singapore + PostgreSQL free, `DATABASE_URL` lấy từ database,
-`JWT_SECRET` tự sinh (`generateValue`), `ADMIN_EMAIL` để bạn điền lúc tạo
-Blueprint (`sync: false`), health check `/api/health`.
+Singapore, `JWT_SECRET` tự sinh (`generateValue`), health check
+`/api/health`. Blueprint không tạo database mới (Render free chỉ cho một
+PostgreSQL active mỗi workspace): `DATABASE_URL` và `ADMIN_EMAIL` để bạn
+điền lúc tạo Blueprint (`sync: false`), còn `DB_SCHEMA=kingdom` giúp game
+dùng schema riêng khi dùng chung PostgreSQL với app khác, tránh trùng bảng.
 
 1. Push code lên GitHub.
-2. Render Dashboard → **New → Blueprint** → chọn repo → điền `ADMIN_EMAIL`
-   là email bạn sẽ đăng ký.
-3. Chờ deploy xong, mở URL của service.
+2. Render Dashboard → **New → Blueprint** → chọn repo → điền
+   `DATABASE_URL` là Internal Database URL của PostgreSQL dùng chung và
+   `ADMIN_EMAIL` là email bạn sẽ đăng ký.
+3. Chờ deploy xong, mở URL của service. App tự tạo schema `kingdom` và
+   các bảng của game trong schema đó khi khởi động.
 
 > ⚠️ **Đăng ký tài khoản đầu tiên NGAY sau khi deploy, TRƯỚC khi chia sẻ
 > link.** User đăng ký đầu tiên (hoặc email khớp `ADMIN_EMAIL`) sẽ thành

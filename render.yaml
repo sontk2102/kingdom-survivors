@@ -1,4 +1,6 @@
-# Render Blueprint: web service free (Singapore) + PostgreSQL free.
+# Render Blueprint: chỉ web service free (Singapore).
+# Database dùng chung PostgreSQL hiện có qua DATABASE_URL nhập khi tạo
+# Blueprint, với DB_SCHEMA=kingdom để bảng game nằm trong schema riêng.
 # Deploy: Render Dashboard -> New -> Blueprint -> chọn repo này.
 services:
   - type: web
@@ -9,10 +11,11 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     envVars:
+      # Internal Database URL của PostgreSQL dùng chung (không commit).
       - key: DATABASE_URL
-        fromDatabase:
-          name: kingdom-survivors-db
-          property: connectionString
+        sync: false
+      - key: DB_SCHEMA
+        value: kingdom
       - key: JWT_SECRET
         generateValue: true
       # Điền email admin của bạn khi tạo Blueprint (không commit vào git).
@@ -20,10 +23,3 @@ services:
       # cũng thành admin — hãy đăng ký ngay sau khi deploy.
       - key: ADMIN_EMAIL
         sync: false
-
-databases:
-  - name: kingdom-survivors-db
-    plan: free
-    region: singapore
-    databaseName: kingdom_survivors
-    user: kingdom
