@@ -1,0 +1,31 @@
+# Chạy local: docker compose up --build  ->  http://localhost:8000
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: kingdom_survivors
+      POSTGRES_USER: kingdom
+      POSTGRES_PASSWORD: kingdom_dev_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kingdom -d kingdom_survivors"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://kingdom:kingdom_dev_password@db:5432/kingdom_survivors
+      JWT_SECRET: local-dev-secret-change-me
+      ADMIN_EMAIL: ""
+      PORT: "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

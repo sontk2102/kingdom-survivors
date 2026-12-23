@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kingdom Survivors — Bảo vệ lâu đài</title>
+<meta name="description" content="Game thủ thành sinh tồn: điều khiển hiệp sĩ cung thủ, xây tháp, đánh boss và leo bảng xếp hạng.">
+<link rel="stylesheet" href="/static/styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 28V10l4-4v6h4V6h4v6h4V6l4 4v18z' fill='%23d4a437'/%3E%3Crect x='13' y='19' width='6' height='9' rx='3' fill='%232b1d0e'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 28V10l4-4v6h4V6h4v6h4V6l4 4v18z" fill="currentColor"/><rect x="13" y="19" width="6" height="9" rx="3" fill="#1d1408"/></svg>
+    <div>
+      <h1>Kingdom Survivors</h1>
+      <p>Bảo vệ lâu đài · Săn boss · Leo hạng</p>
+    </div>
+  </div>
+  <nav class="main-nav" aria-label="Điều hướng chính">
+    <button class="nav-btn active" data-view="play">Chơi</button>
+    <button class="nav-btn" data-view="profile">Hồ sơ</button>
+    <button class="nav-btn" data-view="leaderboard">Bảng xếp hạng</button>
+    <button class="nav-btn" data-view="shop">Cửa hàng</button>
+    <button class="nav-btn" data-view="quests">Nhiệm vụ</button>
+    <button class="nav-btn hidden" data-view="admin" id="navAdmin">Admin</button>
+  </nav>
+  <div class="auth-area" id="authArea">
+    <span class="muted small">Đang tải…</span>
+  </div>
+</header>
+
+<div id="announcements" class="announcements hidden" aria-live="polite"></div>
+
+<main>
+  <!-- ============ CHƠI ============ -->
+  <section id="view-play" class="view active">
+    <div class="play-layout">
+      <div class="game-column">
+        <div class="hud" id="hud">
+          <div class="hud-item hud-bar-item">
+            <span class="hud-label">Máu tướng</span>
+            <div class="bar bar-hp"><div class="bar-fill" id="hudHpFill"></div><span class="bar-text" id="hudHpText">—</span></div>
+          </div>
+          <div class="hud-item hud-bar-item">
+            <span class="hud-label">Máu thành</span>
+            <div class="bar bar-castle"><div class="bar-fill" id="hudCastleFill"></div><span class="bar-text" id="hudCastleText">—</span></div>
+          </div>
+          <div class="hud-item hud-bar-item">
+            <span class="hud-label" id="hudLevelLabel">Cấp 1</span>
+            <div class="bar bar-xp"><div class="bar-fill" id="hudXpFill"></div><span class="bar-text" id="hudXpText">0 XP</span></div>
+          </div>
+          <div class="hud-item"><span class="hud-label">Wave</span><strong id="hudWave">—</strong></div>
+          <div class="hud-item"><span class="hud-label">Quái còn</span><strong id="hudEnemies">0</strong></div>
+          <div class="hud-item"><span class="hud-label">Vàng</span><strong class="gold-text" id="hudGold">0</strong></div>
+          <div class="hud-item"><span class="hud-label">Thời gian</span><strong id="hudTime">00:00</strong></div>
+          <div class="hud-item"><span class="hud-label">Điểm</span><strong id="hudScore">0</strong></div>
+        </div>
+
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="gameCanvas" width="960" height="600" aria-label="Sân chơi Kingdom Survivors"></canvas>
+
+          <div class="overlay" id="startOverlay">
+            <div class="overlay-card">
+              <h2>Sẵn sàng bảo vệ vương quốc?</h2>
+              <p>Điều khiển hiệp sĩ quanh lâu đài, cung tự bắn quái gần nhất. Nhặt XP để lên cấp chọn kỹ năng, dùng vàng xây tháp, hạ boss mỗi <span id="bossEveryHint">5</span> wave và sống sót tới wave 10.</p>
+              <p class="muted small" id="startMeta">Độ khó: thường · Đăng nhập để lưu điểm, nhận thưởng và mở khóa nâng cấp vĩnh viễn.</p>
+              <button class="btn btn-primary btn-lg" id="btnStart">Bắt đầu ván</button>
+              <p class="muted small">WASD / phím mũi tên di chuyển · B xây tháp · P tạm dừng · Trên điện thoại: kéo/chạm để di chuyển.</p>
+            </div>
+          </div>
+
+          <div class="overlay hidden" id="levelUpOverlay">
+            <div class="overlay-card overlay-wide">
+              <h2>Lên cấp! Chọn 1 kỹ năng</h2>
+              <p class="muted small">Nhấn phím 1 · 2 · 3 hoặc chạm vào thẻ.</p>
+              <div class="skill-choices" id="skillChoices"></div>
+            </div>
+          </div>
+
+          <div class="overlay hidden" id="endOverlay">
+            <div class="overlay-card overlay-wide">
+              <h2 id="endTitle">Kết thúc</h2>
+              <p id="endSubtitle" class="muted"></p>
+              <div class="stat-grid" id="endStats"></div>
+              <p id="endRewards" class="rewards-line"></p>
+              <div class="btn-row center">
+                <button class="btn btn-primary hidden" id="btnEndless">Tiếp tục endless</button>
+                <button class="btn btn-primary" id="btnPlayAgain">Chơi ván mới</button>
+                <button class="btn btn-ghost" id="btnEndClose">Xem sân đấu</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="overlay hidden" id="pauseOverlay">
+            <div class="overlay-card">
+              <h2>Tạm dừng</h2>
+              <p class="muted">Nhấn P hoặc nút bên dưới để tiếp tục.</p>
+              <div class="btn-row center">
+                <button class="btn btn-primary" id="btnResume">Tiếp tục</button>
+                <button class="btn btn-ghost" id="btnRestartPaused">Chơi lại từ đầu</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="wave-banner hidden" id="waveBanner"></div>
+        </div>
+
+        <div class="controls-bar">
+          <button class="btn btn-primary" id="btnStartBar">Bắt đầu</button>
+          <button class="btn" id="btnPause" disabled>Tạm dừng (P)</button>
+          <button class="btn" id="btnBuild" disabled>Xây tháp (B)</button>
+          <button class="btn" id="btnRestart" disabled>Chơi lại</button>
+          <button class="btn btn-ghost" id="btnSound" aria-pressed="false">Âm thanh: Bật</button>
+          <span class="controls-hint" id="controlsHint">Mẹo: đứng gần quái để hút XP/vàng, nhưng đừng để quái vây lâu đài.</span>
+        </div>
+      </div>
+
+      <aside class="side-panel">
+        <div class="panel">
+          <h3>Hướng dẫn nhanh</h3>
+          <ul class="guide-list">
+            <li><strong>WASD / ←↑↓→</strong> di chuyển tướng quanh lâu đài.</li>
+            <li>Cung <strong>tự bắn</strong> quái gần nhất trong tầm.</li>
+            <li><strong>B</strong> hoặc nút Xây tháp: click đặt tháp, click tháp có sẵn để nâng cấp.</li>
+            <li>Nhặt <span class="xp-text">XP</span> lên cấp, nhặt <span class="gold-text">vàng</span> xây tháp.</li>
+            <li>Quái phun độc bắn từ xa — ưu tiên hạ chúng trước.</li>
+            <li>Boss bắn vòng đạn và gọi viện binh. Thắng ở wave 10, sau đó chơi endless.</li>
+            <li><strong>P</strong> tạm dừng · <strong>1/2/3</strong> chọn kỹ năng khi lên cấp.</li>
+          </ul>
+        </div>
+        <div class="panel" id="runPanel">
+          <h3>Ván hiện tại</h3>
+          <div id="runSummary" class="muted small">Chưa bắt đầu ván nào.</div>
+        </div>
+        <div class="panel" id="accountPanel">
+          <h3>Tài khoản</h3>
+          <div id="accountSummary" class="muted small">Bạn đang chơi với tư cách khách — điểm sẽ không được lưu.</div>
+          <p class="muted tiny">Lưu ý: tài khoản đầu tiên đăng ký sẽ thành admin, chủ game nên đăng ký trước khi chia sẻ link.</p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============ HỒ SƠ ============ -->
+  <section id="view-profile" class="view">
+    <div id="profileContent"><p class="muted">Đang tải…</p></div>
+  </section>
+
+  <!-- ============ BẢNG XẾP HẠNG ============ -->
+  <section id="view-leaderboard" class="view">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Bảng xếp hạng</h2>
+        <div class="btn-row">
+          <div class="segmented" id="lbMetricTabs" role="tablist">
+            <button class="seg-btn active" data-metric="score">Điểm</button>
+            <button class="seg-btn" data-metric="wave">Wave</button>
+            <button class="seg-btn" data-metric="kills">Hạ quái</button>
+          </div>
+          <input type="search" id="lbSearch" placeholder="Tìm người chơi…" aria-label="Tìm người chơi">
+          <button class="btn" id="btnLbRefresh">Làm mới</button>
+        </div>
+      </div>
+      <div id="lbMe"></div>
+      <div id="lbContent"><p class="muted">Đang tải…</p></div>
+    </div>
+  </section>
+
+  <!-- ============ CỬA HÀNG ============ -->
+  <section id="view-shop" class="view">
+    <div id="shopContent"><p class="muted">Đang tải…</p></div>
+  </section>
+
+  <!-- ============ NHIỆM VỤ ============ -->
+  <section id="view-quests" class="view">
+    <div id="questsContent"><p class="muted">Đang tải…</p></div>
+  </section>
+
+  <!-- ============ ADMIN ============ -->
+  <section id="view-admin" class="view">
+    <div id="adminContent"><p class="muted">Đang tải…</p></div>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>Kingdom Survivors — vẽ bằng Canvas, không cần cài đặt. Chơi tốt nhất trên máy tính, hỗ trợ kéo/chạm trên màn hình nhỏ.</span>
+</footer>
+
+<!-- ============ AUTH MODAL ============ -->
+<div class="modal-backdrop hidden" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+  <div class="modal-card">
+    <button class="modal-close" id="authClose" aria-label="Đóng">×</button>
+    <h2 id="authTitle">Đăng nhập</h2>
+    <div class="segmented auth-tabs">
+      <button class="seg-btn active" id="tabLogin">Đăng nhập</button>
+      <button class="seg-btn" id="tabRegister">Đăng ký</button>
+    </div>
+    <form id="authForm" novalidate>
+      <label class="field hidden" id="fieldUsername">Tên đăng nhập
+        <input type="text" id="authUsername" autocomplete="username" maxlength="40" placeholder="vd: hiepsi01">
+      </label>
+      <label class="field hidden" id="fieldDisplayName">Tên hiển thị
+        <input type="text" id="authDisplayName" autocomplete="nickname" maxlength="60" placeholder="vd: Hiệp Sĩ Rồng">
+      </label>
+      <label class="field">Email
+        <input type="email" id="authEmail" autocomplete="email" required placeholder="ban@example.com">
+      </label>
+      <label class="field">Mật khẩu
+        <input type="password" id="authPassword" autocomplete="current-password" required placeholder="••••••••">
+      </label>
+      <p class="form-error hidden" id="authError"></p>
+      <button type="submit" class="btn btn-primary btn-block" id="authSubmit">Đăng nhập</button>
+    </form>
+    <p class="muted tiny">Tài khoản đầu tiên đăng ký trên hệ thống sẽ thành admin — chủ game hãy đăng ký trước khi chia sẻ link cho người khác.</p>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
+
+<script src="/static/game.js"></script>
+</body>
+</html>
