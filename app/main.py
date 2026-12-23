@@ -25,13 +25,17 @@ from .schemas import (
     AnnouncementPatchRequest,
     BanRequest,
     ConfigPutRequest,
+    AllocateRequest,
+    ClassSelectRequest,
     ConsumeRequest,
+    EnhanceRequest,
     EquipRequest,
     LoginRequest,
     ProfilePatchRequest,
     PurchaseRequest,
     RegisterRequest,
     RunSubmitRequest,
+    SkillLoadoutRequest,
     TopUpRequest,
     UnequipRequest,
 )
@@ -379,8 +383,11 @@ def submit_run(
             "mode": payload.mode, "map_id": payload.map_id,
             "difficulty": payload.difficulty,
             "rewards": {
-                "bank_gold": 0, "xp": 0, "gems": 0, "loot": [],
-                "level": profile.level, "achievements_unlocked": [],
+                "bank_gold": 0, "xp": 0, "gems": 0, "stones": 0, "loot": [],
+                "level": services.clamp_level(profile.level),
+                "level_before": services.clamp_level(profile.level),
+                "levels_gained": 0, "stat_points_gained": 0,
+                "achievements_unlocked": [],
             },
             "profile": services.profile_payload(profile),
             "duplicate": True,
@@ -415,9 +422,12 @@ def submit_run(
     cfg = services.get_game_config(db)
     gold_reward, xp_reward = services.compute_rewards(
         run, cfg, difficulty=payload.difficulty, mode=payload.mode)
+    level_before = services.clamp_level(profile.level)
     profile.bank_gold += gold_reward
     profile.xp += xp_reward
-    profile.level = max(profile.level, services.level_for_xp(profile.xp))
+    profile.level = services.clamp_level(
+        max(level_before, services.level_for_xp(profile.xp)))
+    level_after = profile.level
     profile.best_score = max(profile.best_score, run.score)
     if payload.mode == "defense":
         profile.best_wave = max(profile.best_wave, run.wave)
@@ -434,8 +444,10 @@ def submit_run(
         f"{user.id}:{payload.idempotency_key}", payload.mode, game_map,
         payload.difficulty, payload.boss_kills, payload.zones_cleared, payload.won)
     gems_before = save["gems"]
+    stones_before = save["enhancement_stones"]
     services.grant_loot(profile, save, loot)
     gems_reward = save["gems"] - gems_before
+    stones_reward = save["enhancement_stones"] - stones_before
     services.update_map_progress(
         save, payload.map_id, payload.mode, payload.difficulty,
         payload.wave, payload.zones_cleared, payload.boss_kills, payload.won)
@@ -468,8 +480,12 @@ def submit_run(
             "bank_gold": gold_reward,
             "xp": xp_reward,
             "gems": gems_reward,
+            "stones": stones_reward,
             "loot": loot,
-            "level": profile.level,
+            "level": level_after,
+            "level_before": level_before,
+            "levels_gained": max(0, level_after - level_before),
+            "stat_points_gained": max(0, level_after - level_before) * services.POINTS_PER_LEVEL,
             "achievements_unlocked": unlocked,
         },
         "profile": services.profile_payload(profile),
@@ -525,12 +541,21 @@ def purchase(
             _spend(profile, save, item, item["prices"][0])
             save["owned_effects"] = list(save["owned_effects"]) + [item["id"]]
             save["selected_effect"] = item["id"]
+    elif kind == "material":
+        _spend(profile, save, item, item["prices"][0])
+        save["enhancement_stones"] += int(item.get("stone_amount", 0))
     elif kind in ("equipment", "consumable"):
         _spend(profile, save, item, item["prices"][0])
         save["inventory"][item["id"]] = save["inventory"].get(item["id"], 0) + 1
-        # Trang bị mua lần đầu tự mặc luôn cho tiện.
+        # Trang bị mua lần đầu tự mặc nếu hợp lớp nhân vật (vũ khí phải
+        # đúng loại của lớp; chưa chọn lớp thì không tự mặc vũ khí).
         if kind == "equipment" and not save["equipment"].get(item["slot"]):
-            save["equipment"][item["slot"]] = item["id"]
+            class_id = save.get("character_class")
+            weapon_ok = item["slot"] != "weapon" or (
+                class_id in services.CLASSES
+                and services.CLASSES[class_id]["weapon_type"] == item.get("weapon_type"))
+            if weapon_ok:
+                save["equipment"][item["slot"]] = item["id"]
     else:  # upgrade
         current_level = int(save["upgrades"].get(item["id"], 0))
         if current_level >= item["max_level"]:
@@ -623,6 +648,18 @@ def equip_item(
     save = services.ensure_save_data(profile)
     if save["inventory"].get(item["id"], 0) <= 0:
         raise HTTPException(status_code=400, detail="Bạn chưa sở hữu trang bị này")
+    if item["slot"] == "weapon":
+        class_id = save.get("character_class")
+        if class_id not in services.CLASSES:
+            raise HTTPException(status_code=400,
+                                detail="Hãy chọn lớp nhân vật (Đấu sĩ/Cung thủ/Pháp sư) trước khi trang bị vũ khí")
+        required = services.CLASSES[class_id]["weapon_type"]
+        if item.get("weapon_type") != required:
+            weapon_names = {"sword": "Kiếm", "bow": "Cung", "staff": "Gậy phép"}
+            raise HTTPException(
+                status_code=400,
+                detail=f"{services.CLASSES[class_id]['name']} chỉ trang bị được "
+                       f"{weapon_names[required]}, không dùng được {weapon_names.get(item.get('weapon_type'), 'vũ khí này')}")
     save["equipment"][item["slot"]] = item["id"]
     profile.save_data = save
     db.commit()
@@ -673,6 +710,182 @@ def consume_item(
     return {"consumed": item["id"], "heal_pct": item.get("heal_pct", 0),
             "inventory": services.inventory_payload(profile),
             "profile": services.profile_payload(profile)}
+
+
+# --------------------------------------------------------------- character
+@app.get("/api/character")
+def get_character(user: User = Depends(get_current_user)):
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    return {"character": services.character_payload(profile, save),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/character/class")
+def select_class(
+    payload: ClassSelectRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    class_id = payload.character_class.strip().lower()
+    if class_id not in services.CLASSES:
+        raise HTTPException(status_code=400,
+                            detail="Lớp nhân vật phải là fighter, archer hoặc mage")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    current = save.get("character_class")
+    cost = 0
+    if current is not None and current != class_id:
+        cost = services.CLASS_CHANGE_COST_GEMS
+        if save["gems"] < cost:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Đổi lớp cần {cost} kim cương (lần chọn đầu tiên miễn phí)")
+        save["gems"] -= cost
+    save["character_class"] = class_id
+    # Vũ khí đang mặc không hợp lớp mới thì tháo ra.
+    weapon_id = save["equipment"].get("weapon")
+    weapon = services.CATALOG_BY_ID.get(weapon_id) if weapon_id else None
+    if weapon and weapon.get("weapon_type") != services.CLASSES[class_id]["weapon_type"]:
+        save["equipment"]["weapon"] = None
+    # Loadout skill của lớp cũ không còn hợp lệ -> gắn mặc định lớp mới.
+    save["skill_loadout"] = services.default_skill_loadout(
+        class_id, services.clamp_level(profile.level))
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    return {"character": services.character_payload(profile, services.ensure_save_data(profile)),
+            "profile": services.profile_payload(profile),
+            "cost_gems": cost}
+
+
+@app.post("/api/character/allocate")
+def allocate_stat(
+    payload: AllocateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if payload.stat not in services.STAT_KEYS:
+        raise HTTPException(status_code=400, detail="Chỉ số không hợp lệ")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    character = services.character_payload(profile, save)
+    if payload.points > character["stat_points_available"]:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Không đủ điểm chỉ số (còn {character['stat_points_available']} điểm)")
+    save["stat_allocation"][payload.stat] += payload.points
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    return {"character": services.character_payload(profile, services.ensure_save_data(profile)),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/character/reset-stats")
+def reset_stats(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if sum(save["stat_allocation"].values()) <= 0:
+        raise HTTPException(status_code=400, detail="Bạn chưa cộng điểm chỉ số nào")
+    if profile.bank_gold < services.RESET_STATS_COST_GOLD:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Tẩy điểm cần {services.RESET_STATS_COST_GOLD} vàng")
+    profile.bank_gold -= services.RESET_STATS_COST_GOLD
+    save["stat_allocation"] = {key: 0 for key in services.STAT_KEYS}
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    return {"character": services.character_payload(profile, services.ensure_save_data(profile)),
+            "profile": services.profile_payload(profile),
+            "cost_gold": services.RESET_STATS_COST_GOLD}
+
+
+@app.post("/api/character/skill-loadout")
+def set_skill_loadout(
+    payload: SkillLoadoutRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    class_id = save.get("character_class")
+    if class_id not in services.CLASSES:
+        raise HTTPException(status_code=400, detail="Hãy chọn lớp nhân vật trước")
+    level = services.clamp_level(profile.level)
+    unlocked_active = {sk["id"] for sk in services.unlocked_skills(class_id, level)
+                       if sk["type"] in ("active", "ultimate")}
+    skill_ids = []
+    for sid in payload.skill_ids:
+        if sid not in unlocked_active:
+            raise HTTPException(
+                status_code=400,
+                detail="Chỉ gắn được kỹ năng chủ động/chiêu cuối đã mở khóa của lớp hiện tại")
+        if sid not in skill_ids:
+            skill_ids.append(sid)
+    save["skill_loadout"] = skill_ids[:4]
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    return {"character": services.character_payload(profile, services.ensure_save_data(profile)),
+            "profile": services.profile_payload(profile)}
+
+
+@app.post("/api/inventory/enhance")
+def enhance_item(
+    payload: EnhanceRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Đập đồ +N bằng đá cường hóa.
+
+    Mỗi đá quay 1-10%, cộng dồn (trừ dần từ +5), tỉ lệ cuối 1-95%.
+    Đá bị tiêu dù thành công hay thất bại; thất bại từ +5 tụt 1 cấp.
+    """
+    rate_limit(f"enhance:{user.id}", limit=60, window_seconds=300)
+    item = services.CATALOG_BY_ID.get(payload.item_id)
+    if item is None or item["kind"] != "equipment":
+        raise HTTPException(status_code=400, detail="Chỉ đập được trang bị (vũ khí/giáp/bùa)")
+    profile = user.profile
+    save = services.ensure_save_data(profile)
+    if save["inventory"].get(item["id"], 0) <= 0:
+        raise HTTPException(status_code=400, detail="Bạn chưa sở hữu trang bị này")
+    current = services.enhancement_level(save, item["id"])
+    if current >= services.MAX_ENHANCEMENT:
+        raise HTTPException(status_code=400,
+                            detail=f"Trang bị đã đạt +{services.MAX_ENHANCEMENT} tối đa")
+    if save["enhancement_stones"] < payload.stones:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Không đủ đá cường hóa (có {save['enhancement_stones']}, cần {payload.stones}). "
+                   "Đi phó bản Săn Boss để kiếm đá.")
+    save["enhancement_stones"] -= payload.stones
+    result = services.roll_enhancement(current, payload.stones)
+    if result["new_level"] > 0:
+        save["enhancements"][item["id"]] = result["new_level"]
+    else:
+        save["enhancements"].pop(item["id"], None)
+    profile.save_data = save
+    db.commit()
+    db.refresh(profile)
+    fresh = services.ensure_save_data(profile)
+    return {
+        "enhancement": {
+            **result,
+            "item_id": item["id"],
+            "item_name": item["name"],
+            "display_name": services.item_display_name(fresh, item),
+            "stones_used": payload.stones,
+            "stones_remaining": fresh["enhancement_stones"],
+            "chance_range": services.enhance_chance_range(current, payload.stones),
+        },
+        "inventory": services.inventory_payload(profile),
+        "profile": services.profile_payload(profile),
+    }
 
 
 # --------------------------------------------------------------- daily/quest
@@ -809,6 +1022,14 @@ def admin_dashboard(admin: User = Depends(require_admin), db: Session = Depends(
             .where(User.is_demo.is_(False))
         ).all()
     )
+    total_stones = sum(
+        services.ensure_save_data(p)["enhancement_stones"]
+        for p in db.scalars(
+            select(PlayerProfile)
+            .join(User, User.id == PlayerProfile.user_id)
+            .where(User.is_demo.is_(False))
+        ).all()
+    )
     total_bank_gold = db.scalar(
         select(func.coalesce(func.sum(PlayerProfile.bank_gold), 0))
         .join(User, User.id == PlayerProfile.user_id)
@@ -833,6 +1054,7 @@ def admin_dashboard(admin: User = Depends(require_admin), db: Session = Depends(
             "avg_wave": round(float(avg_wave), 2),
             "total_bank_gold": int(total_bank_gold),
             "total_gems": int(total_gems),
+            "total_enhancement_stones": int(total_stones),
         },
         "recent_users": [services.user_lite_payload(u) for u in recent_users],
         "recent_runs": [

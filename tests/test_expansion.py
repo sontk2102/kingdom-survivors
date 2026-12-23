@@ -88,12 +88,18 @@ def test_gem_purchase_skin_and_effect(client):
 
 def test_equipment_purchase_equip_each_weapon_type(client):
     data, headers = _user_with_gold(client, "gear@test.local", "gear_user", gold=10000)
+    # Nạp kim cương để đổi lớp khi thử từng loại vũ khí (đổi lớp tốn 50◆).
+    client.post("/api/wallet/topup", headers=headers,
+                json={"package_id": "gems_100k", "idempotency_key": "gear-topup"})
 
-    for item_id, weapon_type in (
-        ("weapon_sword_iron", "sword"),
-        ("weapon_bow_wood", "bow"),
-        ("weapon_staff_oak", "staff"),
+    for item_id, weapon_type, class_id in (
+        ("weapon_sword_iron", "sword", "fighter"),
+        ("weapon_bow_wood", "bow", "archer"),
+        ("weapon_staff_oak", "staff", "mage"),
     ):
+        chosen = client.post("/api/character/class", headers=headers,
+                             json={"character_class": class_id})
+        assert chosen.status_code == 200, chosen.text
         bought = client.post("/api/shop/purchase", headers=headers,
                              json={"item_id": item_id})
         assert bought.status_code == 200, bought.text
@@ -132,7 +138,8 @@ def test_equipment_purchase_equip_each_weapon_type(client):
     unequipped = client.post("/api/inventory/unequip", headers=headers,
                              json={"slot": "weapon"})
     assert unequipped.json()["inventory"]["equipment"]["weapon"] is None
-    assert unequipped.json()["inventory"]["weapon_type"] == "bow"  # mặc định cung
+    # Đang là Pháp sư nên vũ khí mặc định theo lớp là gậy phép.
+    assert unequipped.json()["inventory"]["weapon_type"] == "staff"
 
 
 def test_maps_catalog_and_locked_map_rejected(client):

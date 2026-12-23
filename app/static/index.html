@@ -21,6 +21,7 @@
   <nav class="main-nav" aria-label="Điều hướng chính">
     <button class="nav-btn active" data-view="play">Chơi</button>
     <button class="nav-btn" data-view="profile">Hồ sơ</button>
+    <button class="nav-btn" data-view="character">Nhân vật</button>
     <button class="nav-btn" data-view="leaderboard">Bảng xếp hạng</button>
     <button class="nav-btn" data-view="shop">Cửa hàng</button>
     <button class="nav-btn" data-view="wallet">Nạp kim cương</button>
@@ -74,17 +75,17 @@
               <span class="selection-label">Độ khó (thưởng)</span>
               <div class="segmented" id="difficultyTabs"></div>
             </div>
-            <div class="selection-group" id="guestWeaponGroup">
-              <span class="selection-label">Vũ khí (khách chơi thử)</span>
-              <div class="segmented" id="guestWeaponTabs">
-                <button class="seg-btn" data-weapon="sword">Kiếm</button>
-                <button class="seg-btn active" data-weapon="bow">Cung</button>
-                <button class="seg-btn" data-weapon="staff">Gậy phép</button>
+            <div class="selection-group" id="guestClassGroup">
+              <span class="selection-label">Lớp nhân vật (khách chơi thử)</span>
+              <div class="segmented" id="guestClassTabs">
+                <button class="seg-btn" data-class="fighter">⚔ Đấu sĩ</button>
+                <button class="seg-btn active" data-class="archer">🏹 Cung thủ</button>
+                <button class="seg-btn" data-class="mage">🔮 Pháp sư</button>
               </div>
             </div>
             <div class="selection-group selection-weapon-info">
-              <span class="selection-label">Vũ khí đang dùng</span>
-              <strong id="weaponInfo">Cung — bắn xa, chí mạng cao</strong>
+              <span class="selection-label">Nhân vật · Vũ khí</span>
+              <strong id="weaponInfo">Cung thủ — Cung bắn xa, chí mạng cao</strong>
             </div>
           </div>
           <div class="map-cards" id="mapCards"><p class="muted small">Đang tải bản đồ…</p></div>
@@ -100,7 +101,7 @@
               <p id="startDesc">Điều khiển hiệp sĩ quanh lâu đài, vũ khí tự tấn công quái gần nhất. Nhặt XP để lên cấp chọn kỹ năng, dùng vàng xây tháp, hạ boss mỗi <span id="bossEveryHint">5</span> wave và sống sót tới wave 10.</p>
               <p class="muted small" id="startMeta">Độ khó: thường · Đăng nhập để lưu điểm, nhận thưởng và mở khóa nâng cấp vĩnh viễn.</p>
               <button class="btn btn-primary btn-lg" id="btnStart">Bắt đầu ván</button>
-              <p class="muted small">WASD / phím mũi tên di chuyển · B xây tháp (thủ thành) · Q dùng bình máu · P tạm dừng · Trên điện thoại: kéo/chạm để di chuyển.</p>
+              <p class="muted small">WASD / phím mũi tên di chuyển · 1–4 dùng kỹ năng lớp · B xây tháp (thủ thành) · Q dùng bình máu · P tạm dừng · Trên điện thoại: kéo/chạm để di chuyển, chạm ô kỹ năng để dùng.</p>
             </div>
           </div>
 
@@ -122,6 +123,7 @@
               <div class="btn-row center">
                 <button class="btn btn-primary hidden" id="btnEndless">Tiếp tục endless</button>
                 <button class="btn btn-primary" id="btnPlayAgain">Chơi ván mới</button>
+                <button class="btn hidden" id="btnAllocatePoints">Cộng điểm chỉ số</button>
                 <button class="btn btn-ghost" id="btnEndClose">Xem sân đấu</button>
               </div>
             </div>
@@ -140,6 +142,8 @@
 
           <div class="wave-banner hidden" id="waveBanner"></div>
         </div>
+
+        <div class="skill-bar" id="skillBar" aria-label="Kỹ năng lớp nhân vật"></div>
 
         <div class="controls-bar">
           <button class="btn btn-primary" id="btnStartBar">Bắt đầu</button>
@@ -164,7 +168,9 @@
             <li>Nhặt <span class="xp-text">XP</span> lên cấp, nhặt <span class="gold-text">vàng</span> xây tháp.</li>
             <li>Quái phun độc bắn từ xa — ưu tiên hạ chúng trước.</li>
             <li>Boss bắn vòng đạn và gọi viện binh. Thắng ở wave 10, sau đó chơi endless.</li>
-            <li><strong>P</strong> tạm dừng · <strong>1/2/3</strong> chọn kỹ năng khi lên cấp.</li>
+            <li><strong>1–4</strong> dùng kỹ năng lớp (mở mỗi 5 cấp tài khoản, tối đa cấp 60) · <strong>P</strong> tạm dừng · khi lên cấp trong ván, <strong>1/2/3</strong> chọn kỹ năng.</li>
+            <li>Lên cấp tài khoản được <strong>5 điểm chỉ số</strong> để cộng dame/giáp/tầm đánh/phép/máu/tốc độ ở tab Nhân vật.</li>
+            <li>Phó bản Săn Boss rơi <strong>đá cường hóa</strong> để đập đồ lên +15 trong Túi đồ.</li>
           </ul>
         </div>
         <div class="panel" id="runPanel">
@@ -183,6 +189,11 @@
   <!-- ============ HỒ SƠ ============ -->
   <section id="view-profile" class="view">
     <div id="profileContent"><p class="muted">Đang tải…</p></div>
+  </section>
+
+  <!-- ============ NHÂN VẬT ============ -->
+  <section id="view-character" class="view">
+    <div id="characterContent"><p class="muted">Đang tải…</p></div>
   </section>
 
   <!-- ============ BẢNG XẾP HẠNG ============ -->
@@ -256,6 +267,16 @@
       <button type="submit" class="btn btn-primary btn-block" id="authSubmit">Đăng nhập</button>
     </form>
     <p class="muted tiny">Tài khoản đầu tiên đăng ký trên hệ thống sẽ thành admin — chủ game hãy đăng ký trước khi chia sẻ link cho người khác.</p>
+  </div>
+</div>
+
+<!-- ============ CHỌN LỚP NHÂN VẬT ============ -->
+<div class="modal-backdrop hidden" id="classModal" role="dialog" aria-modal="true" aria-labelledby="classTitle">
+  <div class="modal-card modal-wide">
+    <button class="modal-close hidden" id="classClose" aria-label="Đóng">×</button>
+    <h2 id="classTitle">Chọn lớp nhân vật</h2>
+    <p class="muted small center" id="classModalNote">Mỗi lớp gắn với một loại vũ khí và bộ chỉ số riêng. Lần chọn đầu tiên miễn phí; đổi lớp sau này tốn 50 kim cương. Cấp tối đa 60, mỗi cấp +5 điểm chỉ số, mỗi 5 cấp mở 1 kỹ năng.</p>
+    <div class="class-cards" id="classCards"></div>
   </div>
 </div>
 

@@ -123,7 +123,7 @@ class ConsumeRequest(BaseModel):
 
 class AdminUserPatchRequest(BaseModel):
     bank_gold: int | None = Field(default=None, ge=0, le=100_000_000)
-    level: int | None = Field(default=None, ge=1, le=999)
+    level: int | None = Field(default=None, ge=1, le=60)
     role: str | None = None
 
     @field_validator("role")
@@ -152,3 +152,21 @@ class AnnouncementPatchRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     body: str | None = Field(default=None, min_length=1, max_length=5000)
     active: bool | None = None
+
+
+class ClassSelectRequest(BaseModel):
+    character_class: str = Field(min_length=1, max_length=32)
+
+
+class AllocateRequest(BaseModel):
+    stat: str = Field(min_length=1, max_length=32)
+    points: int = Field(ge=1, le=295)
+
+
+class SkillLoadoutRequest(BaseModel):
+    skill_ids: list[str] = Field(max_length=4)
+
+
+class EnhanceRequest(BaseModel):
+    item_id: str = Field(min_length=1, max_length=64)
+    stones: int = Field(ge=1, le=10)

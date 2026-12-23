@@ -20,14 +20,29 @@ hình quản trị (admin).
   được mọi map nhưng không lưu điểm/đồ.
 - **5 độ khó** chọn trước ván: Dễ/Thường/Khó/Ác mộng/Địa ngục — quái mạnh
   dần, thưởng vàng/XP/loot nhân hệ số x0.8 → x3.2.
-- **3 loại vũ khí lối đánh khác nhau** (trang bị món nào đánh theo loại đó,
-  chưa có đồ thì mặc định cung; khách chọn vũ khí cơ bản ở màn bắt đầu):
+- **3 lớp nhân vật** chọn khi đăng nhập lần đầu (miễn phí; đổi lớp sau tốn
+  50 kim cương, vũ khí không hợp lớp mới tự tháo). Khách chọn lớp chơi thử
+  ở màn bắt đầu (chỉ số cấp 1, chưa có kỹ năng lớp):
+  - **⚔ Đấu sĩ** (Kiếm): máu 225, giáp 14, dame 30, tầm 108, phép 5, tốc 205.
+  - **🏹 Cung thủ** (Cung): máu 148, giáp 6, dame 20, tầm 385, phép 8, tốc 246, chí mạng 13%.
+  - **🔮 Pháp sư** (Gậy phép): máu 128, giáp 5, dame 12, tầm 345, phép 34, tốc 196.
+  Chỉ số tăng theo cấp tài khoản; giáp giảm sát thương nhận theo công thức
+  `dame × 100/(100+giáp)`. Vũ khí chỉ trang bị được đúng loại của lớp
+  (mua/nhặt vũ khí khác lớp vẫn được).
+- **Cấp tối đa 60, điểm chỉ số, kỹ năng lớp**: đường cong XP tích lũy
+  `180×(cấp-1) + 22×(cấp-1)²` (cấp đầu nhanh, về sau chậm dần; cấp 60 cần
+  87.202 XP, đạt 60 hiển thị MAX). Mỗi cấp được **5 điểm** cộng vào
+  dame (+2/điểm), giáp (+1), tầm đánh (+5), phép thuật (+2), máu (+14),
+  tốc độ (+2) — tối đa 295 điểm, cấp bù cho tài khoản cũ, tẩy điểm 500 vàng.
+  Mỗi **5 cấp mở 1 kỹ năng** (12 mốc/lớp, cấp 60 là chiêu cuối): chọn tối
+  đa 4 kỹ năng chủ động/chiêu cuối gắn phím **1–4**, bị động tự áp dụng.
+- **3 loại vũ khí lối đánh khác nhau** theo lớp nhân vật:
   - **Kiếm**: cận chiến, tự chém vòng cung trước mặt trúng nhiều quái, sát
     thương cao, +máu. Skill thêm đòn làm vòng chém rộng/mạnh hơn.
   - **Cung**: bắn xa, tốc độ bắn nhanh, +chí mạng/+tốc chạy.
   - **Gậy phép**: cầu phép chậm, sát thương lớn, **nổ lan (AoE)** giảm dần
     theo khoảng cách.
-  Mỗi loại có 4 món theo độ hiếm Thường/Hiếm/Sử thi/Huyền thoại, mua trong
+  Mỗi loại có 4 món theo phẩm chất màu **Xanh lá / Xanh lam / Tím / Vàng**, mua trong
   shop hoặc rơi từ boss; giáp + bùa cộng chỉ số thật (sát thương/máu/chí
   mạng/tốc chạy/vàng/nổ lan).
 - **8 skin** ngoại hình riêng (vương miện, sừng quỷ, cánh, hào quang, vòng
@@ -35,6 +50,14 @@ hình quản trị (admin).
   đốt, Băng làm chậm, Sét nảy lan, Độc ăn mòn, Hư không +20% sát thương,
   Cầu vồng +10% vàng) áp dụng cho vệt chém kiếm/mũi tên/cầu phép. Hiệu ứng
   đã chọn ghi đè hiệu ứng của skin; bấm lại để tắt.
+- **Đập đồ cường hóa +N bằng đá**: trang bị đập tối đa **+15**, mỗi +1
+  tăng **8% chỉ số món đồ** (tuyến tính, hiện dạng "Tên +7"). Chọn 1–10 đá
+  mỗi lần đập: mỗi đá quay ngẫu nhiên **1–10%** cộng dồn thành tỉ lệ thành
+  công (kẹp 1–95%); từ +5 trở đi mỗi cấp trừ thêm 4% (vd đập từ +10 trừ
+  24%) và **thất bại tụt 1 cấp** (dưới +5 giữ nguyên). Đá bị tiêu dù thành
+  công hay thất bại. **Đá cường hóa kiếm từ phó bản Săn Boss** (mỗi boss +
+  thưởng phá đảo, nhân theo tier map/độ khó; thủ thành rơi ít hơn) hoặc mua
+  gói 5 đá bằng kim cương trong shop.
 - **Đồ rơi (loot) phía server**: săn boss mỗi boss cho lượt quay đồ + vàng,
   thắng map chắc chắn rơi trang bị; độ hiếm tăng theo tier map + độ khó.
   Seed theo idempotency key nên gửi trùng kết quả không nhân đôi đồ.
@@ -43,6 +66,57 @@ hình quản trị (admin).
   kim cương kèm thưởng. ⚠️ **Đây là nạp GIẢ LẬP (demo): không có cổng thanh
   toán, không thu tiền thật** — giao dịch ghi `simulated: true`, idempotent
   theo `idempotency_key`.
+
+### Kỹ năng ⚔ Đấu sĩ (12 mốc)
+
+| Cấp | Kỹ năng | Loại | Hồi chiêu | Mô tả |
+|---|---|---|---|---|
+| 5 | 🌀 Xoáy Kiếm | Chủ động | 8s | Xoay kiếm quanh người, gây sát thương lớn cho mọi quái xung quanh. |
+| 10 | 🛡 Thân Thể Thép | Bị động | — | Bị động: +8 giáp, +8% máu tối đa. |
+| 15 | 💨 Khiên Xung Phong | Chủ động | 10s | Lao về phía trước, nhận khiên chắn sát thương và hất quái trên đường lao. |
+| 20 | 🩸 Huyết Kiếm | Bị động | — | Bị động: hút 4% sát thương gây ra thành máu. |
+| 25 | 🌋 Địa Chấn | Chủ động | 14s | Đập kiếm xuống đất: sát thương diện rộng quanh người và làm chậm quái. |
+| 30 | 🔥 Cuồng Nộ | Bị động | — | Bị động: +10% sát thương; máu dưới 50% tăng thêm 15%. |
+| 35 | 📣 Tiếng Gầm Chiến Trận | Chủ động | 18s | Hồi máu, nhận khiên lớn và tăng tốc chạy trong vài giây. |
+| 40 | 🌵 Giáp Gai | Bị động | — | Bị động: +12 giáp, +6% máu tối đa. |
+| 45 | ☄ Thiên Kiếm Giáng Thế | Chủ động | 16s | Triệu hồi kiếm trời rơi xuống cụm quái đông nhất. |
+| 50 | ♾ Bất Tử Chiến Binh | Bị động | — | Bị động: mỗi ván hồi sinh 1 lần với 35% máu. |
+| 55 | 🗡 Trảm Quyết | Chủ động | 12s | Đòn chém cực mạnh vào quái/boss gần nhất, sát thương tăng theo máu đã mất của mục tiêu. |
+| 60 | 👑 Hóa Thần Chiến Binh | Chiêu cuối | 45s | Chiêu cuối: hóa thần 8 giây — sát thương, giáp, tốc độ tăng vọt và xoáy kiếm liên tục. |
+
+### Kỹ năng 🏹 Cung thủ (12 mốc)
+
+| Cấp | Kỹ năng | Loại | Hồi chiêu | Mô tả |
+|---|---|---|---|---|
+| 5 | 🌧 Mưa Tên | Chủ động | 10s | Trút mưa tên lên cụm quái đông nhất. |
+| 10 | 🦅 Mắt Ưng | Bị động | — | Bị động: +8% chí mạng, +8% tầm đánh. |
+| 15 | 🍃 Lướt Gió | Chủ động | 7s | Lướt nhanh về hướng di chuyển và tăng tốc chạy ngắn hạn. |
+| 20 | 🪶 Thân Pháp Nhẹ Nhàng | Bị động | — | Bị động: +10% tốc độ di chuyển, bắn nhanh hơn 8%. |
+| 25 | 🎯 Tên Xuyên Tâm | Chủ động | 9s | Mũi tên xuyên qua mọi quái trên một đường thẳng, sát thương rất lớn. |
+| 30 | ❄ Bẫy Băng Giá | Chủ động | 13s | Đặt bẫy băng tại vị trí đứng: quái quanh đó bị sát thương và đóng băng làm chậm. |
+| 35 | 🌑 Sát Thủ Thầm Lặng | Bị động | — | Bị động: sát thương chí mạng tăng từ x2 lên x2.5. |
+| 40 | 👥 Ảnh Phân Thân | Chủ động | 18s | Tạo bóng phân thân bắn loạt tên vào mọi hướng. |
+| 45 | 🐉 Thợ Săn Boss | Bị động | — | Bị động: +18% sát thương lên boss. |
+| 50 | 💥 Tên Bộc Phá | Chủ động | 12s | Mũi tên nổ lớn vào cụm quái đông nhất. |
+| 55 | 🔥 Phượng Hoàng Tái Sinh | Bị động | — | Bị động: mỗi ván hồi sinh 1 lần với 40% máu và tăng tốc. |
+| 60 | 👑 Bão Tên Hoàng Gia | Chiêu cuối | 40s | Chiêu cuối: bão tên trút xuống khắp sân đấu trong vài giây. |
+
+### Kỹ năng 🔮 Pháp sư (12 mốc)
+
+| Cấp | Kỹ năng | Loại | Hồi chiêu | Mô tả |
+|---|---|---|---|---|
+| 5 | ☄ Thiên Thạch | Chủ động | 11s | Thiên thạch rơi xuống cụm quái đông nhất, nổ diện rộng. |
+| 10 | 📖 Trí Tuệ Ma Thuật | Bị động | — | Bị động: +12% sức mạnh phép thuật. |
+| 15 | 🧊 Băng Phong | Chủ động | 13s | Nổ băng quanh người, đóng băng làm chậm mọi quái gần. |
+| 20 | 🔷 Khiên Phép | Bị động | — | Bị động: +8 giáp và khiên phép hấp thụ sát thương đầu ván. |
+| 25 | ✨ Dịch Chuyển | Chủ động | 8s | Dịch chuyển theo hướng di chuyển, để lại vụ nổ phép tại điểm đến. |
+| 30 | 🌈 Bậc Thầy Nguyên Tố | Bị động | — | Bị động: +20% bán kính nổ lan, +8% phép thuật. |
+| 35 | 🕳 Hố Đen | Chủ động | 18s | Hố đen hút quái về một điểm và gây sát thương liên tục. |
+| 40 | ⏳ Dòng Chảy Ma Lực | Bị động | — | Bị động: giảm 15% hồi chiêu kỹ năng lớp. |
+| 45 | 🌪 Bão Ma Thuật | Chủ động | 16s | Bão phép thuật quanh người gây sát thương theo thời gian. |
+| 50 | 🧙 Đại Pháp Sư | Bị động | — | Bị động: +15% phép thuật, +10% máu tối đa. |
+| 55 | ⌛ Ngưng Đọng Thời Gian | Chủ động | 24s | Đóng băng toàn bộ quái trên sân trong vài giây. |
+| 60 | 🌌 Tận Thế Ma Thuật | Chiêu cuối | 45s | Chiêu cuối: mưa thiên thạch khắp sân kèm vụ nổ phép cực lớn quanh người. |
 
 ## Kiến trúc
 
@@ -104,7 +178,10 @@ Dockerfile / render.yaml / docker-compose.yml
 (ngày UTC, streak, tiến độ + đã nhận thưởng hay chưa) và các khóa mở rộng
 `gems`, `wallet_transactions` (tối đa 50), `owned_effects`,
 `selected_effect`, `inventory` (item_id → số lượng), `equipment`
-(weapon/armor/charm), `map_progress`. Mọi khóa mới đều nằm trong JSONB nên
+(weapon/armor/charm), `map_progress`, `character_class`
+(fighter/archer/mage/null), `stat_allocation`, `skill_loadout` (tối đa 4
+kỹ năng chủ động), `enhancement_stones`, `enhancements` (item_id → cấp
+đập +0..15). Mọi khóa mới đều nằm trong JSONB nên
 **không cần migration**: profile cũ thiếu khóa sẽ được `ensure_save_data`
 bổ sung mặc định và chuẩn hóa (lọc id lạ, số âm) khi đọc.
 
@@ -125,14 +202,20 @@ Mọi API trả JSON; lỗi dạng `{"detail": "..."}`. API cần đăng nhập 
 | PATCH | `/api/profile` | `{display_name?,avatar_color?}` → user |
 | GET | `/api/profile/history?limit=20` | `{runs:[...]}` |
 | GET | `/api/leaderboard?metric=score\|wave\|kills&q=&limit=50` | `{entries:[...], me:{...}\|null}` |
-| POST | `/api/runs` | nộp kết quả trận → `{run,mode,map_id,difficulty,rewards:{bank_gold,xp,gems,loot,...},profile,duplicate}`. Body mở rộng `mode` (`defense`/`hunt`), `map_id`, `difficulty`, `zones_cleared` — client cũ không gửi vẫn chạy mặc định thủ thành/map đầu/thường. Server kiểm tra map đã mở khóa, validate theo mode, quay loot và cộng vào túi đồ |
+| POST | `/api/runs` | nộp kết quả trận → `{run,mode,map_id,difficulty,rewards:{bank_gold,xp,gems,stones,loot,level,levels_gained,stat_points_gained,...},profile,duplicate}`. Body mở rộng `mode` (`defense`/`hunt`), `map_id`, `difficulty`, `zones_cleared` — client cũ không gửi vẫn chạy mặc định thủ thành/map đầu/thường. Server kiểm tra map đã mở khóa, validate theo mode, quay loot và cộng vào túi đồ |
 | GET | `/api/maps` | `{maps:[{id,name,theme,monsters,boss_name,zones,recommended_level,unlock_*,unlocked,progress}], difficulties:[...]}` (khách xem được, `unlocked` theo tài khoản nếu có token) |
-| GET | `/api/shop` | `{bank_gold,gems,upgrades,owned_skins,selected_skin,owned_effects,selected_effect,inventory,equipment,equipment_stats,weapon_type,catalog}` — catalog gồm nâng cấp/skin/hiệu ứng/trang bị (có `weapon_type`/`slot`/`rarity`/`stats`)/tiêu hao, mỗi món có `currency` gold/gems |
-| POST | `/api/shop/purchase` | `{item_id}` → `{shop,profile}`. Skin/hiệu ứng đã có = chọn (hiệu ứng chọn lại = tắt); trang bị/tiêu hao vào túi đồ, trang bị mua lần đầu tự mặc |
+| GET | `/api/shop` | `{bank_gold,gems,enhancement_stones,enhancements,character,rarities,upgrades,owned_skins,selected_skin,owned_effects,selected_effect,inventory,equipment,equipment_stats,weapon_type,catalog}` — catalog gồm nâng cấp/skin/hiệu ứng/trang bị (có `weapon_type`/`slot`/`rarity`+`rarity_label`/`rarity_color`/`stats`)/tiêu hao/gói đá, mỗi món có `currency` gold/gems |
+| POST | `/api/shop/purchase` | `{item_id}` → `{shop,profile}`. Skin/hiệu ứng đã có = chọn (hiệu ứng chọn lại = tắt); trang bị/tiêu hao vào túi đồ, trang bị mua lần đầu tự mặc nếu hợp lớp; gói đá cộng `enhancement_stones` |
 | GET | `/api/wallet` | `{gems,bank_gold,simulated:true,note,packages,transactions}` |
 | POST | `/api/wallet/topup` | `{package_id,idempotency_key}` nạp kim cương **giả lập** → `{wallet,profile,transaction,duplicate}`; gửi trùng key không cộng lần hai |
-| GET | `/api/inventory` | `{inventory,items,equipment,equipment_stats,weapon_type,gems,bank_gold}` |
-| POST | `/api/inventory/equip` | `{item_id}` trang bị (validate sở hữu + slot + weapon_type) |
+| GET | `/api/inventory` | `{inventory,items (kèm `enhancement_level`/`display_name`/stats sau đập/`next_stats`),equipment,equipment_stats,weapon_type,character,enhancement_stones,enhancements,max_enhancement,rarities,gems,bank_gold}` |
+| POST | `/api/inventory/equip` | `{item_id}` trang bị (validate sở hữu + slot + vũ khí đúng loại của lớp) |
+| POST | `/api/inventory/enhance` | `{item_id,stones:1..10}` đập đồ +N → `{enhancement:{rolls,chance,success_roll,success,previous_level,new_level,display_name,stones_remaining,chance_range},inventory,profile}` |
+| GET | `/api/character` | `{character:{class,classes,level,max_level:60,xp*,stat_points_*,allocation,base_stats,final_stats,skills[12],skill_loadout,passive_stats,enhancement_stones,...},profile}` |
+| POST | `/api/character/class` | `{character_class}` chọn lớp lần đầu miễn phí, đổi lớp 50 kim cương, tháo vũ khí không hợp lớp |
+| POST | `/api/character/allocate` | `{stat,points}` cộng điểm chỉ số (dame/giáp/tầm/phép/máu/tốc độ) |
+| POST | `/api/character/reset-stats` | tẩy toàn bộ điểm, tốn 500 vàng |
+| POST | `/api/character/skill-loadout` | `{skill_ids}` tối đa 4 kỹ năng chủ động/chiêu cuối đã mở khóa của lớp |
 | POST | `/api/inventory/unequip` | `{slot}` tháo trang bị |
 | POST | `/api/inventory/consume` | `{item_id}` dùng vật phẩm tiêu hao (bình máu), trừ túi đồ |
 | GET | `/api/daily` | `{can_claim,streak,quests:[...]}` |
